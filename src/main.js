@@ -24,6 +24,7 @@ import {
   readStoredSeeds,
   writeStoredSeeds,
   rotationCsv,
+  runBurstLoop,
   runUidRotation,
 } from "./rotate.js";
 
@@ -48,7 +49,7 @@ const $ = (id) => document.getElementById(id);
 const link = new ChameleonLink();
 const logLines = [];
 const rotateLog = [];
-const ROTATE_LOG_MAX = 100;
+const ROTATE_LOG_MAX = 500;
 let rotateSeq = 0;
 let busy = false;
 let identity = null;
@@ -56,17 +57,21 @@ let activeSlot = null;
 let slotsPayload = null;
 let syncedSlotKey = "";
 let rotating = false;
+let bursting = false;
 let rotateWriting = false;
 let rotateGeneration = 0;
 let rotateWait = null;
 let rotateSkip = false;
 let lastAppliedUid = null;
+let burstPaintAt = 0;
+let burstCount = 0;
+let burstStarted = 0;
 let rotateNotice = false;
 let rotateWarnShown = false;
 
 link.onLog = (line) => pushLog(line);
 link.onDisconnect = () => {
-  const wasRotating = rotating || rotateWriting;
+  const wasRotating = rotating || bursting || rotateWriting;
   haltRotation();
   identity = null;
   setBanner(
@@ -118,9 +123,10 @@ function renderConnection() {
     $("mode-line").textContent = "";
   }
   $("active-pill").textContent = activeSlot ? `attivo ${activeSlot}` : "attivo —";
-  const lock = busy || !on || rotating;
-  $("btn-connect").disabled = busy || on || rotating;
-  $("btn-connect-all").disabled = busy || on || rotating;
+  const moving = rotating || bursting;
+  const lock = busy || !on || moving;
+  $("btn-connect").disabled = busy || on || moving;
+  $("btn-connect-all").disabled = busy || on || moving;
   $("btn-disconnect").disabled = busy || !on;
   $("btn-refresh").disabled = lock;
   $("btn-change").disabled = lock;
@@ -128,10 +134,11 @@ function renderConnection() {
   $("btn-save").disabled = lock;
   const intervalBad = intervalProblem($("rotate-interval").value) !== "";
   $("btn-rotate-play").disabled = lock || intervalBad;
-  $("btn-rotate-stop").disabled = !rotating;
-  $("btn-rotate-next").disabled = busy || !on || rotateWriting;
+  $("btn-rotate-burst").disabled = lock;
+  $("btn-rotate-stop").disabled = !moving;
+  $("btn-rotate-next").disabled = busy || !on || rotateWriting || bursting;
   $("btn-rotate-next").textContent = rotating ? "Prossimo" : "Genera ora";
-  $("rotate-len").disabled = rotating;
+  $("rotate-len").disabled = moving;
 }
 
 function fillPreset(preset) {
@@ -285,7 +292,7 @@ $("btn-connect").addEventListener("click", () => run(() => connectFlow(false)));
 $("btn-connect-all").addEventListener("click", () => run(() => connectFlow(true)));
 
 $("btn-disconnect").addEventListener("click", () => {
-  const wasRotating = rotating || rotateWriting;
+  const wasRotating = rotating || bursting || rotateWriting;
   if (wasRotating) haltRotation();
   run(async () => {
     await link.disconnect();
@@ -415,8 +422,8 @@ function updateRotateExport() {
 
 function renderRotation() {
   const pill = $("rotate-pill");
-  pill.textContent = rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
-  pill.classList.toggle("live", rotating);
+  pill.textContent = bursting ? "raffica" : rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
+  pill.classList.toggle("live", rotating || bursting);
   const list = $("rotate-log");
   list.replaceChildren();
   if (rotateLog.length === 0) {
@@ -457,6 +464,14 @@ function rememberRotatedUid(uid, plan, mode) {
   $("rotate-uid").textContent = hex;
   lastAppliedUid = uid;
   appendRotateEntry(uid, atqa.raw, sak);
+  if (mode === "burst") {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - burstPaintAt > 200) {
+      burstPaintAt = now;
+      renderRotation();
+    }
+    return;
+  }
   renderRotation();
   if (slotsPayload) {
     const row = slotsPayload.slots.find((slot) => slot.slot === plan.slot);
@@ -487,6 +502,7 @@ function rememberRotatedUid(uid, plan, mode) {
 function haltRotation() {
   rotateGeneration += 1;
   rotating = false;
+  bursting = false;
   rotateWriting = false;
   rotateSkip = false;
   if (rotateWait) {
@@ -788,8 +804,108 @@ async function startRotation() {
   if (generation === rotateGeneration) haltRotation();
 }
 
+function burstRate() {
+  const elapsed = (performance.now() - burstStarted) / 1000;
+  if (elapsed <= 0 || burstCount <= 0) return 0;
+  return burstCount / elapsed;
+}
+
+async function startBurst() {
+  if (busy || rotating || bursting) return;
+  let plan;
+  try {
+    plan = rotationContext();
+  } catch (error) {
+    setBanner(error.message, "error");
+    return;
+  }
+  const generation = rotateGeneration;
+  bursting = true;
+  burstCount = 0;
+  burstStarted = performance.now();
+  burstPaintAt = 0;
+  rotateNotice = false;
+  renderConnection();
+  renderRotation();
+  setBanner(`Raffica avviata sullo slot ${plan.slot}.`, "");
+  let ats = new Uint8Array(0);
+  let prepared = false;
+  const signal = { get stopped() { return generation !== rotateGeneration || !link.connected; } };
+  try {
+    await runBurstLoop({
+      signal,
+      nextUid: () => nextRotationUid({ ...plan, nearProbability: readNearProbability() }, undefined, lastAppliedUid),
+      apply: async (uid) => {
+        rotateWriting = true;
+        if (!prepared) {
+          const result = await link.applyEconfig({
+            slot: plan.slot,
+            uid,
+            atqa: plan.atqa,
+            sak: plan.sak,
+            nick: "",
+          });
+          ats = await link.readOpenAts();
+          prepared = true;
+          if (result.blockAntiColl && uid.length === 4) {
+            pushLog("! Anticollisione dal blocco 0 attiva: un lettore può ignorare l’UID ruotato.");
+          }
+        } else {
+          await link.writeEconfigUid({ uid, atqa: plan.atqa, sak: plan.sak, ats });
+        }
+        if (identity) identity.reader = false;
+        rotateWriting = false;
+      },
+      onApplied: (uid) => {
+        burstCount += 1;
+        rememberRotatedUid(uid, { ...plan, intervalMs: 0 }, "burst");
+        const rate = burstRate();
+        if (burstCount === 1 || burstCount % 20 === 0) {
+          setBanner(`Raffica: ${burstCount} UID, circa ${rate.toFixed(1)} al secondo.`, "");
+        }
+      },
+      yieldNow: () => new Promise((resolve) => setTimeout(resolve, 0)),
+    });
+  } catch (error) {
+    rotateWriting = false;
+    if (generation !== rotateGeneration) return;
+    haltRotation();
+    const message = error instanceof ChameleonError ? error.message : error?.message || "Errore di scrittura";
+    setBanner(`Raffica ferma. ${message} L’ultimo UID applicato resta sullo slot.`, "error");
+    pushLog(`! ${message}`);
+    renderRotation();
+    return;
+  }
+  const stoppedHere = generation === rotateGeneration;
+  if (stoppedHere) {
+    bursting = false;
+    rotateWriting = false;
+  }
+  renderRotation();
+  if (slotsPayload) {
+    const row = slotsPayload.slots.find((slot) => slot.slot === plan.slot);
+    if (row && lastAppliedUid) {
+      row.uid = lastAppliedUid;
+      renderSlots(slotsPayload);
+    }
+  }
+  const rate = burstRate();
+  const hex = $("rotate-uid").textContent;
+  if (stoppedHere || generation !== rotateGeneration) {
+    setBanner(
+      `Raffica ferma. ${burstCount} UID, circa ${rate.toFixed(1)} al secondo. Ultimo UID ${hex}.`,
+      "ok",
+    );
+  }
+  renderConnection();
+}
+
 $("btn-rotate-play").addEventListener("click", () => {
   startRotation();
+});
+
+$("btn-rotate-burst").addEventListener("click", () => {
+  startBurst();
 });
 
 $("btn-rotate-next").addEventListener("click", () => {
@@ -802,7 +918,7 @@ $("btn-rotate-next").addEventListener("click", () => {
 });
 
 $("btn-rotate-stop").addEventListener("click", () => {
-  if (!rotating && !rotateWriting) return;
+  if (!rotating && !bursting && !rotateWriting) return;
   haltRotation();
   const uid = $("rotate-uid").textContent;
   setBanner(

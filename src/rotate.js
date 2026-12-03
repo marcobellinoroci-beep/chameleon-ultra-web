@@ -317,6 +317,24 @@ export function generateUids(pattern, count, randomBytes = cryptoRandom, avoid =
   return out;
 }
 
+/**
+ * Burst loop: generate, await the write, then the next UID. No interval.
+ * Stop during a write lets that write finish and does not start another.
+ * `yieldNow` gives the page a turn to paint and to see Stop.
+ */
+export async function runBurstLoop({ signal, nextUid, apply, onApplied, yieldNow }) {
+  let last = null;
+  while (!signal.stopped) {
+    const uid = nextUid();
+    await apply(uid);
+    last = uid;
+    if (onApplied) onApplied(uid);
+    if (signal.stopped) break;
+    if (yieldNow) await yieldNow();
+  }
+  return last;
+}
+
 /** Rotation UID: pattern from the seeds when Play found examples, otherwise the usual random UID. */
 export function nextRotationUid(plan, randomBytes = cryptoRandom, previous = null) {
   return chooseGeneratedUid({

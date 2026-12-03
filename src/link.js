@@ -505,6 +505,24 @@ export class ChameleonLink {
     return { notes, blockAntiColl, active: previous === slot ? slot : previous };
   }
 
+  /**
+   * Steady-state burst write: one econfig (set anti-collision) and nothing else.
+   * The caller awaits it before starting the next UID, so commands do not overlap.
+   * `ats` is the value already on the slot; pass an empty array when there is none.
+   */
+  async writeEconfigUid({ uid, atqa, sak, ats = new Uint8Array(0) }) {
+    await this.expectOk(builders.setAntiColl(uid, atqa, sak, ats));
+  }
+
+  async readOpenAts() {
+    try {
+      const current = parseAntiColl((await this.expectOk(builders.getAntiColl())).data);
+      return current?.ats?.length ? current.ats : new Uint8Array(0);
+    } catch {
+      return new Uint8Array(0);
+    }
+  }
+
   async changeSlot(slot) {
     const switched = await this.ensureEmulator();
     await this.setActiveSlot(slot);

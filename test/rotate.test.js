@@ -17,6 +17,7 @@ import {
   patternSummary,
   randomUid,
   rotationCsv,
+  runBurstLoop,
   runUidRotation,
 } from "../src/rotate.js";
 import { toHex } from "../src/protocol.js";
@@ -275,6 +276,29 @@ test("a volte l’UID è una quasi-copia di un esempio", () => {
     roll: () => 1,
   });
   assert.equal(toHex(plain[0]), "04111111402311");
+});
+
+test("la raffica attende ogni scrittura e si ferma sull’ultimo UID", async () => {
+  const applied = [];
+  const logged = [];
+  let yields = 0;
+  const signal = { stopped: false };
+  const last = await runBurstLoop({
+    signal,
+    nextUid: () => applied.length + 1,
+    apply: async (uid) => {
+      applied.push(uid);
+      if (uid === 3) signal.stopped = true;
+    },
+    onApplied: (uid) => logged.push(uid),
+    yieldNow: async () => {
+      yields += 1;
+    },
+  });
+  assert.deepEqual(applied, [1, 2, 3]);
+  assert.deepEqual(logged, [1, 2, 3]);
+  assert.equal(yields, 2);
+  assert.equal(last, 3);
 });
 
 test("gli esempi si salvano e si rileggono dallo storage locale", () => {
