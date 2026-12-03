@@ -1,2 +1,111 @@
-# chameleon-ultra-web
-Web app offline per Chameleon Ultra via Web Bluetooth (Bluefy su iPhone, Chrome su Android/PC)
+# Chameleon Ultra — slot HF
+
+Pagina in italiano per leggere e scrivere gli slot di emulazione HF di un **Chameleon Ultra** (RfidResearchGroup) via **Web Bluetooth**.
+
+Non serve un account e non c’è un backend. L’app non chiama CDN, font o script esterni: HTML, CSS, JavaScript e icone stanno tutti in questo progetto. Il primo caricamento scarica il sito; da lì il service worker tiene la pagina **offline**.
+
+**Sito:** https://marcobellinoroci-beep.github.io/chameleon-ultra-web/
+
+## iPhone con Bluefy
+
+Safari e Chrome su iPhone non hanno Web Bluetooth. Bluefy – Web BLE Browser (App Store, id `1492822055`) sì.
+
+1. Installa Bluefy. Accendi il Bluetooth e, al primo uso, consenti a Bluefy di usarlo.
+2. In Bluefy apri https://marcobellinoroci-beep.github.io/chameleon-ultra-web/
+3. Tocca **Connetti** e scegli **ChameleonUltra**. Se il nome non compare, tocca **Connetti (tutti i dispositivi)**.
+4. Se il telefono chiede il PIN di pairing, inserisci **123456**. È il PIN di fabbrica (`hw settings blekey`). Il pairing di fabbrica è spento, quindi il PIN compare solo se lo hai attivato. Il cambio vale dopo un riavvio del Chameleon.
+5. Lascia Bluefy in primo piano, con lo schermo acceso: iOS sospende la pagina in background e le notifiche BLE si fermano.
+
+La pagina usa solo `navigator.bluetooth.requestDevice`, con il servizio Nordic UART in `optionalServices` e nei filtri (`namePrefix: "Chameleon"` oppure il servizio `6e400001-…`). Non chiama `getDevices` né `watchAdvertisements`. Le scritture sono a blocchi di 20 byte. Se `writeValueWithoutResponse` manca o fallisce, la pagina passa a `writeValueWithResponse` e poi a `writeValue`.
+
+## Android e PC con Chrome
+
+Firefox non ha Web Bluetooth. Su Android e sul computer serve **Chrome**.
+
+1. Accendi il Bluetooth. Se Android chiede la posizione per trovare i dispositivi BLE, attivala per il tempo della ricerca.
+2. In Chrome apri https://marcobellinoroci-beep.github.io/chameleon-ultra-web/
+3. Premi **Connetti** e scegli **ChameleonUltra**.
+4. Se il pairing BLE è attivo, il PIN di fabbrica è **123456** (`DEFAULT_BLE_PAIRING_KEY` in `settings.h`, comando CLI `hw settings blekey`). Di fabbrica il pairing è spento (`ble_pairing_enable = false`) e Chrome parla subito con il servizio UART.
+5. Per riaprirla senza rete: menu di Chrome → **Aggiungi a schermata Home**. Il service worker in `sw.js`, generato al build, ha scope `/chameleon-ultra-web/` e memorizza solo i file di questo percorso. Le aperture successive partono dalla cache.
+
+Web Bluetooth funziona su **HTTPS** (questo sito) oppure su `http://127.0.0.1` / `http://localhost`. Un indirizzo IP della LAN in HTTP non è un contesto sicuro.
+
+## Ordine dei byte dell’ATQA
+
+Il campo usa l’ordine della CLI (`hf mf econfig --atqa`), cioè i byte sul filo, primo byte per primo. È l’ordine memorizzato dal firmware.
+
+- `0400` sono i byte `04 00`. Un lettore che stampa l’ATQA come valore a 16 bit mostra **0x0004** (MIFARE Classic, UID da 4 byte).
+- `4400` sono i byte `44 00`. Il lettore mostra **0x0044** (tipico UID a 7 byte).
+
+`Applica econfig` scrive lo slot scelto e poi ripristina lo slot che era attivo, come `hf mf econfig` nella CLI. Per emularlo premi **Cambia slot**. Senza **Salva in flash** l’UID resta solo in RAM.
+
+Valori di esempio già pronti nel modulo. Non sono un badge reale.
+
+| Slot | UID | ATQA (ordine CLI) | SAK | Lettore |
+| --- | --- | --- | --- | --- |
+| 1 demo | `3A7F1C92` | `0400` | `08` | ATQA `0x0004` |
+| 2 Esempio 7 byte | `04A1B2C3D4E580` | `4400` | `08` | ATQA `0x0044` |
+
+## Cosa fa
+
+- Connetti / Disconnetti il Chameleon sul Nordic UART Service
+- Aggiorna slot: tipo HF, abilitazione, nome, UID, ATQA, SAK (slot 1–8)
+- Cambia lo slot HF attivo
+- Applica econfig: UID da 4, 7 o 10 byte, ATQA, SAK, nome opzionale
+- Se lo slot non è già MIFARE Classic 1K, lo imposta, lo inizializza e abilita l’HF
+- Salva in flash
+
+## Sviluppo in locale
+
+`npm install` scarica solo Vite, in fase di sviluppo. L’app in esecuzione non lo usa. Il `base` di Vite è `/chameleon-ultra-web/`, lo stesso percorso del sito Pages, così asset e service worker coincidono con la pubblicazione.
+
+```bash
+npm install
+npm test
+npm run build
+npm run preview
+```
+
+Apri [http://127.0.0.1:43123/chameleon-ultra-web/](http://127.0.0.1:43123/chameleon-ultra-web/).
+
+`npm run build` produce `dist/` (sito con service worker, pubblicato su Pages) e `dist-single/index.html` (CSS e JavaScript nello stesso file, senza richieste esterne). Per servire `dist/` con un server statico qualunque, la cartella deve chiamarsi `chameleon-ultra-web` e stare sotto la radice del server, perché i percorsi assoluti partono da `/chameleon-ultra-web/`.
+
+`npm run dev` è lo stesso indirizzo, con ricarica automatica. In sviluppo il service worker non viene registrato.
+
+## Protocollo
+
+Stesso frame della CLI ufficiale [ChameleonUltra](https://github.com/RfidResearchGroup/ChameleonUltra).
+
+Frame (`software/script/chameleon_com.py`, `firmware/application/src/utils/netdata.h`):
+
+```
+11 | LRC1 | CMD u16 BE | STATUS u16 BE | LEN u16 BE | LRC2 | DATA | LRC3
+```
+
+`LRC` è il complemento a due su 8 bit della somma dei byte. Dal client lo status è `0x0000`. SOF = `0x11`, quindi LRC1 = `0xEF`.
+
+BLE: Nordic UART in `firmware/nrf52_sdk/components/ble/ble_services/ble_nus/ble_nus.c`.
+
+| Ruolo | UUID |
+| --- | --- |
+| Servizio | `6e400001-b5a3-f393-e0a9-e50e24dcca9e` |
+| RX (scrivi verso il dispositivo) | `6e400002-b5a3-f393-e0a9-e50e24dcca9e` |
+| TX (notify dal dispositivo) | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` |
+
+Il nome pubblicizzato è `ChameleonUltra`. Le risposte partono a blocchi di 20 byte finché l’MTU non sale.
+
+| Comando CLI | Opcode | Payload |
+| --- | --- | --- |
+| `hw version` | 1000 GET_APP_VERSION | risposta: major, minor |
+| `hw mode` | 1001 / 1002 | `0` emulatore, `1` lettore |
+| `hw slot change` | 1003 SET_ACTIVE_SLOT | slot firmware 0–7 |
+| `hw slot type` | 1004 + 1005 | slot + tipo u16 BE. MIFARE Classic 1K = 1001 |
+| `hw slot enable --hf` | 1006 | slot, sense HF = 2, enable = 1 |
+| `hw slot nick` | 1007 / 1038 | nome UTF-8, max 32 byte |
+| `hw slot store` | 1009 SLOT_DATA_CONFIG_SAVE | vuoto |
+| `hw slot list` | 1018, 1019, 1023, 4018, 4009 | info, abilitati, anticoll, config MF1 |
+| `hf mf econfig` | 4001 / 4018 | `uidlen\|uid\|atqa[2]\|sak\|atslen\|ats` |
+
+Gli slot della CLI partono da 1; sul filo sono 0–7. La lettura dell’elenco cambia slot solo per leggere l’anticollisione, poi ripristina lo slot attivo.
+
+`npm test` confronta i frame generati qui con `struct.pack` della CLI (`chameleon_com.py`).

@@ -1,0 +1,16 @@
+{
+  "name": "Chameleon Ultra — slot HF",
+  "short_name": "CU slot HF",
+  "description": "Controllo offline degli slot HF del Chameleon Ultra via Web Bluetooth.",
+  "id": "/chameleon-ultra-web/",
+  "start_url": "/chameleon-ultra-web/",
+  "scope": "/chameleon-ultra-web/",
+  "display": "standalone",
+  "background_color": "#101410",
+  "theme_color": "#121714",
+  "lang": "it",
+  "icons": [
+    { "src": "/chameleon-ultra-web/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/chameleon-ultra-web/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
