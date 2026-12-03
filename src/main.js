@@ -10,6 +10,7 @@ import {
   ChameleonError,
 } from "./protocol.js";
 import { ChameleonLink, bluetoothBlockReason } from "./link.js";
+import { parseIntervalSeconds, runUidRotation } from "./rotate.js";
 
 const PRESETS = {
   demo: {
@@ -31,15 +32,32 @@ const PRESETS = {
 const $ = (id) => document.getElementById(id);
 const link = new ChameleonLink();
 const logLines = [];
+const rotateLog = [];
 let busy = false;
 let identity = null;
 let activeSlot = null;
+let slotsPayload = null;
+let syncedSlotKey = "";
+let rotating = false;
+let rotateWriting = false;
+let rotateGeneration = 0;
+let rotateWait = null;
+let rotateNotice = false;
+let rotateWarnShown = false;
 
 link.onLog = (line) => pushLog(line);
 link.onDisconnect = () => {
+  const wasRotating = rotating || rotateWriting;
+  haltRotation();
   identity = null;
-  setBanner("Connessione chiusa.", "error");
+  setBanner(
+    wasRotating
+      ? "Connessione chiusa. Rotazione fermata: l’ultimo UID resta sullo slot."
+      : "Connessione chiusa.",
+    "error",
+  );
   renderConnection();
+  renderRotation();
   setBusy(false);
 };
 
@@ -81,14 +99,18 @@ function renderConnection() {
     $("mode-line").textContent = "";
   }
   $("active-pill").textContent = activeSlot ? `attivo ${activeSlot}` : "attivo —";
-  const lock = busy || !on;
-  $("btn-connect").disabled = busy || on;
-  $("btn-connect-all").disabled = busy || on;
+  const lock = busy || !on || rotating;
+  $("btn-connect").disabled = busy || on || rotating;
+  $("btn-connect-all").disabled = busy || on || rotating;
   $("btn-disconnect").disabled = busy || !on;
   $("btn-refresh").disabled = lock;
   $("btn-change").disabled = lock;
   $("btn-apply").disabled = lock;
   $("btn-save").disabled = lock;
+  const intervalBad = intervalProblem($("rotate-interval").value) !== "";
+  $("btn-rotate-play").disabled = lock || intervalBad;
+  $("btn-rotate-stop").disabled = !rotating;
+  $("rotate-len").disabled = rotating;
 }
 
 function fillPreset(preset) {
@@ -140,8 +162,10 @@ function readForm() {
 }
 
 function renderSlots(payload) {
+  slotsPayload = payload;
   activeSlot = payload.active;
   $("active-pill").textContent = `attivo ${payload.active}`;
+  if (!rotating) syncRotationLength(payload);
   const root = $("slots");
   root.replaceChildren();
   for (const row of payload.slots) {
@@ -199,7 +223,7 @@ function renderSlots(payload) {
 }
 
 async function run(action) {
-  if (busy) return;
+  if (busy || rotating) return;
   setBusy(true);
   setBanner("In corso…", "");
   try {
@@ -239,13 +263,15 @@ async function connectFlow(allDevices) {
 $("btn-connect").addEventListener("click", () => run(() => connectFlow(false)));
 $("btn-connect-all").addEventListener("click", () => run(() => connectFlow(true)));
 
-$("btn-disconnect").addEventListener("click", () =>
+$("btn-disconnect").addEventListener("click", () => {
+  const wasRotating = rotating || rotateWriting;
+  if (wasRotating) haltRotation();
   run(async () => {
     await link.disconnect();
     identity = null;
-    setBanner("Disconnesso.", "ok");
-  }),
-);
+    if (!wasRotating) setBanner("Disconnesso.", "ok");
+  });
+});
 
 async function refreshSlots({ announce = true } = {}) {
   const payload = await link.listSlots((n, total) => {
@@ -320,10 +346,264 @@ $("btn-save").addEventListener("click", () =>
   }),
 );
 
+function intervalProblem(value) {
+  try {
+    parseIntervalSeconds(value);
+    return "";
+  } catch (error) {
+    return error.message;
+  }
+}
+
+function refreshIntervalHint() {
+  const hint = $("rotate-interval-hint");
+  const problem = intervalProblem($("rotate-interval").value);
+  hint.textContent = problem || "Maggiore di zero. Il valore si legge a ogni nuovo UID.";
+  hint.classList.toggle("bad", problem !== "");
+  renderConnection();
+}
+
+function syncRotationLength(payload) {
+  const row = payload.slots.find((slot) => slot.slot === payload.active);
+  const len = row?.uid?.length;
+  const key = `${payload.active}:${len || "none"}`;
+  if (key !== syncedSlotKey) {
+    syncedSlotKey = key;
+    if (len === 4 || len === 7) $("rotate-len").value = String(len);
+  }
+  const chosen = Number($("rotate-len").value);
+  const hint = $("rotate-len-hint");
+  if (row?.uid && (len === 4 || len === 7 || len === 10)) {
+    const atqa = row.atqa ? formatAtqa(row.atqa).raw : "—";
+    const sak = row.sak ? toHex(row.sak) : "—";
+    hint.textContent = `Slot ${payload.active}: UID da ${len} byte, ATQA ${atqa}, SAK ${sak}. La rotazione usa ${chosen} byte e non modifica ATQA né SAK.`;
+  } else {
+    hint.textContent =
+      "Nessun UID letto sullo slot attivo: si usano ATQA e SAK del modulo. 4 byte: il primo non è 08 né 88. 7 byte: il primo è 04.";
+  }
+}
+
+function renderRotation() {
+  const pill = $("rotate-pill");
+  pill.textContent = rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
+  pill.classList.toggle("live", rotating);
+  const list = $("rotate-log");
+  list.replaceChildren();
+  if (rotateLog.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "Nessun UID generato.";
+    list.append(empty);
+    return;
+  }
+  for (const entry of rotateLog) {
+    const li = document.createElement("li");
+    const uid = document.createElement("strong");
+    uid.textContent = entry.uid;
+    const when = document.createElement("span");
+    when.textContent = entry.stamp;
+    li.append(uid, when);
+    list.append(li);
+  }
+}
+
+function rememberRotatedUid(uid, plan) {
+  const hex = toHex(uid);
+  $("rotate-uid").textContent = hex;
+  const stamp = new Date().toLocaleTimeString("it-IT", { hour12: false });
+  rotateLog.unshift({ uid: hex, stamp });
+  if (rotateLog.length > 8) rotateLog.pop();
+  renderRotation();
+  if (slotsPayload) {
+    const row = slotsPayload.slots.find((slot) => slot.slot === plan.slot);
+    if (row) {
+      row.uid = uid;
+      renderSlots(slotsPayload);
+    }
+  }
+  const atqa = formatAtqa(plan.atqa);
+  if (!rotating) {
+    setBanner(`Rotazione ferma. Ultimo UID ${hex} lasciato sullo slot ${plan.slot}.`, "ok");
+    return;
+  }
+  const warn =
+    rotateNotice && !rotateWarnShown && uid.length === 4
+      ? "\nAnticollisione dal blocco 0 attiva: un lettore può vedere il blocco 0, non questo UID."
+      : "";
+  if (warn) rotateWarnShown = true;
+  setBanner(
+    `UID ${hex} sullo slot ${plan.slot}. ATQA ${atqa.raw}, SAK ${toHex(plan.sak)}. Prossimo tra ${plan.intervalMs / 1000} s.${warn}`,
+    "ok",
+  );
+}
+
+function haltRotation() {
+  rotateGeneration += 1;
+  rotating = false;
+  rotateWriting = false;
+  if (rotateWait) {
+    clearTimeout(rotateWait.id);
+    const finish = rotateWait.finish;
+    rotateWait = null;
+    finish();
+  }
+  renderRotation();
+  renderConnection();
+}
+
+function waitOrStop(ms, generation) {
+  const maxSlice = 2_147_483_647;
+  return new Promise((resolve) => {
+    const step = (left) => {
+      if (generation !== rotateGeneration) {
+        resolve();
+        return;
+      }
+      const slice = Math.min(left, maxSlice);
+      const id = setTimeout(() => {
+        if (rotateWait?.id === id) rotateWait = null;
+        if (generation !== rotateGeneration) {
+          resolve();
+          return;
+        }
+        if (left - slice > 0) step(left - slice);
+        else resolve();
+      }, slice);
+      rotateWait = {
+        id,
+        finish: () => {
+          clearTimeout(id);
+          resolve();
+        },
+      };
+    };
+    step(ms);
+  });
+}
+
+function rotationPlan() {
+  if (!slotsPayload) throw new ChameleonError("Aggiorna gli slot, poi avvia la rotazione.");
+  const seconds = parseIntervalSeconds($("rotate-interval").value);
+  const byteLength = Number($("rotate-len").value);
+  if (byteLength !== 4 && byteLength !== 7) {
+    throw new ChameleonError("Scegli un UID da 4 o 7 byte.");
+  }
+  const row = slotsPayload.slots.find((slot) => slot.slot === slotsPayload.active);
+  let atqa = row?.atqa;
+  let sak = row?.sak;
+  if (!atqa || !sak) {
+    atqa = parseAtqa($("atqa").value);
+    sak = parseSak($("sak").value);
+  }
+  return {
+    slot: slotsPayload.active,
+    byteLength,
+    intervalMs: seconds * 1000,
+    atqa: Uint8Array.from(atqa),
+    sak: Uint8Array.from(sak),
+    blockAntiColl: row?.blockAntiColl === true,
+  };
+}
+
+async function startRotation() {
+  if (busy || rotating) return;
+  refreshIntervalHint();
+  if (intervalProblem($("rotate-interval").value)) return;
+  const generation = rotateGeneration;
+  let plan;
+  try {
+    plan = rotationPlan();
+  } catch (error) {
+    setBanner(error.message, "error");
+    return;
+  }
+  rotating = true;
+  rotateNotice = false;
+  rotateWarnShown = false;
+  renderConnection();
+  renderRotation();
+  setBanner(`Rotazione avviata sullo slot ${plan.slot}.`, "");
+  const fixed = plan;
+  const signal = { get stopped() { return generation !== rotateGeneration; } };
+  try {
+    await runUidRotation({
+      signal,
+      readPlan: () => {
+        const seconds = parseIntervalSeconds($("rotate-interval").value);
+        return {
+          slot: fixed.slot,
+          byteLength: fixed.byteLength,
+          atqa: fixed.atqa,
+          sak: fixed.sak,
+          blockAntiColl: fixed.blockAntiColl,
+          intervalMs: seconds * 1000,
+        };
+      },
+      apply: async (next) => {
+        rotateWriting = true;
+        renderRotation();
+        try {
+          const result = await link.applyEconfig({
+            slot: next.slot,
+            uid: next.uid,
+            atqa: next.atqa,
+            sak: next.sak,
+            nick: "",
+          });
+          if (identity) identity.reader = false;
+          if (!rotateNotice && (result.blockAntiColl || next.blockAntiColl) && next.uid.length === 4) {
+            rotateNotice = true;
+            pushLog("! Anticollisione dal blocco 0 attiva: un lettore può ignorare l’UID ruotato.");
+          }
+        } finally {
+          rotateWriting = false;
+          if (generation === rotateGeneration) renderRotation();
+        }
+      },
+      onApplied: (uid, next) => {
+        rememberRotatedUid(uid, next);
+      },
+      sleep: (ms) => waitOrStop(ms, generation),
+    });
+  } catch (error) {
+    if (generation !== rotateGeneration) return;
+    haltRotation();
+    const message = error instanceof ChameleonError ? error.message : error?.message || "Errore di scrittura";
+    setBanner(`Rotazione ferma. ${message} L’ultimo UID applicato resta sullo slot.`, "error");
+    pushLog(`! ${message}`);
+    return;
+  }
+  if (generation === rotateGeneration) haltRotation();
+}
+
+$("btn-rotate-play").addEventListener("click", () => {
+  startRotation();
+});
+
+$("btn-rotate-stop").addEventListener("click", () => {
+  if (!rotating && !rotateWriting) return;
+  haltRotation();
+  const uid = $("rotate-uid").textContent;
+  setBanner(
+    uid && uid !== "—"
+      ? `Rotazione ferma. Ultimo UID ${uid} lasciato sullo slot.`
+      : "Rotazione ferma.",
+    "ok",
+  );
+});
+
+$("rotate-interval").addEventListener("input", refreshIntervalHint);
+$("rotate-len").addEventListener("change", () => {
+  if (slotsPayload) syncRotationLength({ ...slotsPayload, active: slotsPayload.active });
+  else renderRotation();
+});
+
 function boot() {
   const block = bluetoothBlockReason();
   if (block) setBanner(block, "error");
   fillPreset(PRESETS.demo);
+  refreshIntervalHint();
+  renderRotation();
   renderConnection();
   if (import.meta.env.PROD && import.meta.env.VITE_SW === "1" && "serviceWorker" in navigator) {
     const base = import.meta.env.BASE_URL;

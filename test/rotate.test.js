@@ -1,0 +1,142 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseIntervalSeconds, randomUid, runUidRotation } from "../src/rotate.js";
+import { toHex } from "../src/protocol.js";
+
+function fixed(bytes) {
+  return () => Uint8Array.from(bytes);
+}
+
+test("UID da 4 byte: niente 08 o 88 iniziale", () => {
+  let n = 0;
+  const samples = [
+    [0x08, 0x11, 0x22, 0x33],
+    [0x88, 0x11, 0x22, 0x33],
+    [0x3a, 0x7f, 0x1c, 0x92],
+  ];
+  const uid = randomUid(4, () => {
+    const next = samples[Math.min(n, samples.length - 1)];
+    n += 1;
+    return Uint8Array.from(next);
+  });
+  assert.equal(toHex(uid), "3A7F1C92");
+  assert.equal(uid[0] === 0x08 || uid[0] === 0x88, false);
+
+  for (let i = 0; i < 200; i += 1) {
+    const drawn = randomUid(4);
+    assert.equal(drawn.length, 4);
+    assert.notEqual(drawn[0], 0x08);
+    assert.notEqual(drawn[0], 0x88);
+  }
+});
+
+test("UID da 7 byte: prefisso NXP 04", () => {
+  const uid = randomUid(7, fixed([0x08, 0x88, 0x00, 0x11, 0x22, 0x33]));
+  assert.equal(uid.length, 7);
+  assert.equal(uid[0], 0x04);
+  assert.equal(toHex(uid), "04088800112233");
+  for (let i = 0; i < 50; i += 1) {
+    assert.equal(randomUid(7)[0], 0x04);
+    assert.equal(randomUid(7).length, 7);
+  }
+  assert.throws(() => randomUid(10), /4 o 7/);
+});
+
+test("l’intervallo è un numero di secondi maggiore di zero", () => {
+  assert.equal(parseIntervalSeconds("30"), 30);
+  assert.equal(parseIntervalSeconds(" 1,5 "), 1.5);
+  assert.equal(parseIntervalSeconds(0.2), 0.2);
+  for (const bad of ["0", "-3", "", "   ", "abc", "NaN", "Infinity"]) {
+    assert.throws(() => parseIntervalSeconds(bad), /maggiore di zero|Indica/);
+  }
+  assert.throws(() => parseIntervalSeconds("86401"), /86400/);
+});
+
+test("il ciclo applica solo l’UID e rispetta ATQA e SAK", async () => {
+  const applied = [];
+  const atqa = Uint8Array.of(0x04, 0x00);
+  const sak = Uint8Array.of(0x08);
+  const signal = { stopped: false };
+  await runUidRotation({
+    signal,
+    readPlan: () => ({ byteLength: 4, intervalMs: 30_000, slot: 2, atqa, sak }),
+    apply: async (plan) => {
+      applied.push({
+        slot: plan.slot,
+        uid: toHex(plan.uid),
+        atqa: toHex(plan.atqa),
+        sak: toHex(plan.sak),
+      });
+      if (applied.length === 2) signal.stopped = true;
+    },
+    sleep: async () => {},
+    randomBytes: (n) => Uint8Array.from({ length: n }, (_, i) => 0x21 + applied.length * 10 + i),
+  });
+  assert.equal(applied.length, 2);
+  assert.deepEqual(
+    applied.map((row) => row.uid),
+    ["21222324", "2B2C2D2E"],
+  );
+  for (const row of applied) {
+    assert.equal(row.slot, 2);
+    assert.equal(row.atqa, "0400");
+    assert.equal(row.sak, "08");
+  }
+});
+
+test("Stop durante l’attesa non programma un altro UID", async () => {
+  const signal = { stopped: false };
+  const applied = [];
+  let release = () => {};
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  const loop = runUidRotation({
+    signal,
+    readPlan: () => ({
+      byteLength: 7,
+      intervalMs: 30_000,
+      slot: 1,
+      atqa: Uint8Array.of(0x44, 0x00),
+      sak: Uint8Array.of(0x08),
+    }),
+    apply: async ({ uid }) => {
+      applied.push(toHex(uid));
+    },
+    sleep: () => waiting,
+    randomBytes: fixed([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(applied, ["04AABBCCDDEEFF"]);
+  signal.stopped = true;
+  release();
+  const last = await loop;
+  assert.equal(toHex(last), "04AABBCCDDEEFF");
+  assert.equal(applied.length, 1);
+});
+
+test("un errore di scrittura ferma il ciclo e conserva l’ultimo UID riuscito", async () => {
+  const signal = { stopped: false };
+  const applied = [];
+  await assert.rejects(
+    runUidRotation({
+      signal,
+      readPlan: () => ({
+        byteLength: 4,
+        intervalMs: 1000,
+        slot: 3,
+        atqa: Uint8Array.of(0x04, 0x00),
+        sak: Uint8Array.of(0x08),
+      }),
+      apply: async ({ uid }) => {
+        applied.push(toHex(uid));
+        if (applied.length === 2) throw new Error("Nessuna risposta al comando 4001 (timeout)");
+      },
+      sleep: async () => {},
+      randomBytes: (n) => Uint8Array.from({ length: n }, () => 0x42),
+    }),
+    /timeout/,
+  );
+  assert.deepEqual(applied, ["42424242", "42424242"]);
+});
