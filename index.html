@@ -75,7 +75,7 @@
           <label>
             UID di esempio
             <textarea id="seed-uids" rows="3" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Uno per riga, 4 o 7 byte. Es. 04A1B2C3D4E580"></textarea>
-            <span id="seed-hint" class="hint">Opzionali. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.</span>
+            <span id="seed-hint" class="hint">Opzionali. Restano salvati su questo dispositivo. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.</span>
           </label>
           <label>
             Quanti
@@ -84,6 +84,7 @@
         </div>
         <div class="actions">
           <button id="btn-seed-generate" type="button" class="secondary wide">Genera</button>
+          <button id="btn-seed-clear" type="button" class="secondary wide" disabled>Cancella esempi</button>
         </div>
         <div class="actions">
           <button id="btn-rotate-play" type="button">Play</button>

@@ -18,6 +18,8 @@ import {
   parseIntervalSeconds,
   parseSeedUids,
   patternSummary,
+  readStoredSeeds,
+  writeStoredSeeds,
   rotationCsv,
   runUidRotation,
 } from "./rotate.js";
@@ -540,8 +542,9 @@ function refreshSeedHint() {
   const hint = $("seed-hint");
   const raw = $("seed-uids").value;
   if (!String(raw).trim()) {
-    hint.textContent = "Opzionali. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.";
+    hint.textContent = "Opzionali. Restano salvati su questo dispositivo. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.";
     hint.classList.remove("bad");
+    $("btn-seed-clear").disabled = true;
     return;
   }
   try {
@@ -552,6 +555,23 @@ function refreshSeedHint() {
     hint.textContent = error.message;
     hint.classList.add("bad");
   }
+  $("btn-seed-clear").disabled = false;
+}
+
+function rememberSeeds() {
+  writeStoredSeeds(localStorage, $("seed-uids").value);
+}
+
+function restoreSeeds() {
+  const stored = readStoredSeeds(localStorage);
+  if (stored) $("seed-uids").value = stored;
+}
+
+function clearSeeds() {
+  $("seed-uids").value = "";
+  rememberSeeds();
+  refreshSeedHint();
+  setBanner("Esempi cancellati da questo dispositivo.", "ok");
 }
 
 function atqaSakForLog() {
@@ -735,7 +755,11 @@ $("btn-rotate-none").addEventListener("click", () => {
 $("btn-rotate-csv").addEventListener("click", downloadRotationCsv);
 
 $("btn-seed-generate").addEventListener("click", generateFromSeeds);
-$("seed-uids").addEventListener("input", refreshSeedHint);
+$("btn-seed-clear").addEventListener("click", clearSeeds);
+$("seed-uids").addEventListener("input", () => {
+  rememberSeeds();
+  refreshSeedHint();
+});
 $("rotate-interval").addEventListener("input", refreshIntervalHint);
 $("rotate-len").addEventListener("change", () => {
   if (slotsPayload) syncRotationLength({ ...slotsPayload, active: slotsPayload.active });
@@ -746,6 +770,7 @@ function boot() {
   const block = bluetoothBlockReason();
   if (block) setBanner(block, "error");
   fillPreset(PRESETS.demo);
+  restoreSeeds();
   refreshIntervalHint();
   refreshSeedHint();
   renderRotation();
