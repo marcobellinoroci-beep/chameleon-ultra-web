@@ -1,6 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entriesForCsv, parseIntervalSeconds, randomUid, rotationCsv, runUidRotation } from "../src/rotate.js";
+import {
+  entriesForCsv,
+  generateUids,
+  inferUidPattern,
+  nextRotationUid,
+  parseGenerateCount,
+  parseIntervalSeconds,
+  parseSeedUids,
+  patternSummary,
+  randomUid,
+  rotationCsv,
+  runUidRotation,
+} from "../src/rotate.js";
 import { toHex } from "../src/protocol.js";
 
 function fixed(bytes) {
@@ -138,6 +150,63 @@ test("il CSV usa le righe selezionate, oppure tutte se non c’è selezione", ()
   );
   assert.equal(rotationCsv([]), "timestamp,uid,length(bytes),atqa,sak\r\n");
   assert.match(rotationCsv([{ timestamp: "t", uid: "AA", length: 4, atqa: "04,00", sak: "08" }]), /"04,00"/);
+});
+
+test("gli esempi fissano lunghezza e prefisso comune", () => {
+  const seeds = parseSeedUids("04A1B2C3D4E580\n04A1B2C3FFFFFF, 04A1:B2:C3:000000");
+  assert.equal(seeds.length, 3);
+  const pattern = inferUidPattern(seeds);
+  assert.equal(pattern.length, 7);
+  assert.equal(toHex(pattern.prefix), "04A1B2C3");
+  assert.match(patternSummary(pattern), /04A1B2C3/);
+  let salt = 0;
+  const drawn = generateUids(
+    pattern,
+    4,
+    (n) => {
+      salt += 1;
+      return Uint8Array.from({ length: n }, (_, i) => (salt + i) & 0xff);
+    },
+    seeds,
+  );
+  assert.equal(drawn.length, 4);
+  const seen = new Set(seeds.map((uid) => toHex(uid)));
+  for (const uid of drawn) {
+    assert.equal(uid.length, 7);
+    assert.equal(toHex(uid).slice(0, 8), "04A1B2C3");
+    assert.equal(seen.has(toHex(uid)), false);
+    seen.add(toHex(uid));
+  }
+});
+
+test("un solo esempio tiene il primo byte, 04 se gli esempi sono NXP", () => {
+  const seven = inferUidPattern(parseSeedUids("04A1B2C3D4E580"));
+  assert.equal(toHex(seven.prefix), "04");
+  const four = inferUidPattern(parseSeedUids("3A7F1C92"));
+  assert.equal(toHex(four.prefix), "3A");
+  const reserved = inferUidPattern(parseSeedUids("08AABBCC"));
+  assert.equal(reserved.prefix.length, 0);
+  let calls = 0;
+  const samples = [
+    [0x08, 0x01, 0x02, 0x03],
+    [0x88, 0x01, 0x02, 0x03],
+    [0x11, 0x22, 0x33, 0x44],
+  ];
+  const uid = generateUids(reserved, 1, () => {
+    const next = samples[Math.min(calls, samples.length - 1)];
+    calls += 1;
+    return Uint8Array.from(next);
+  })[0];
+  assert.equal(toHex(uid), "11223344");
+  assert.throws(() => parseSeedUids("04A1B2C3D4E580 3A7F1C92"), /stessa lunghezza/);
+  assert.throws(() => parseGenerateCount("0"), /maggiore di zero/);
+});
+
+test("la rotazione con esempi rispetta il prefisso", () => {
+  const pattern = inferUidPattern(parseSeedUids("04A1B200000001 04A1B200000002"));
+  const uid = nextRotationUid({ byteLength: 7, pattern }, (n) => new Uint8Array(n).fill(0xab));
+  assert.equal(toHex(uid).startsWith("04A1B2"), true);
+  assert.equal(uid.length, 7);
 });
 
 test("un errore di scrittura ferma il ciclo e conserva l’ultimo UID riuscito", async () => {

@@ -10,7 +10,17 @@ import {
   ChameleonError,
 } from "./protocol.js";
 import { ChameleonLink, bluetoothBlockReason } from "./link.js";
-import { entriesForCsv, parseIntervalSeconds, rotationCsv, runUidRotation } from "./rotate.js";
+import {
+  entriesForCsv,
+  generateUids,
+  inferUidPattern,
+  parseGenerateCount,
+  parseIntervalSeconds,
+  parseSeedUids,
+  patternSummary,
+  rotationCsv,
+  runUidRotation,
+} from "./rotate.js";
 
 const PRESETS = {
   demo: {
@@ -33,6 +43,7 @@ const $ = (id) => document.getElementById(id);
 const link = new ChameleonLink();
 const logLines = [];
 const rotateLog = [];
+const ROTATE_LOG_MAX = 100;
 let rotateSeq = 0;
 let busy = false;
 let identity = null;
@@ -435,19 +446,7 @@ function rememberRotatedUid(uid, plan) {
   const atqa = formatAtqa(plan.atqa);
   const sak = toHex(plan.sak);
   $("rotate-uid").textContent = hex;
-  const when = new Date();
-  rotateSeq += 1;
-  rotateLog.unshift({
-    id: rotateSeq,
-    uid: hex,
-    length: uid.length,
-    atqa: atqa.raw,
-    sak,
-    timestamp: when.toISOString(),
-    stamp: when.toLocaleTimeString("it-IT", { hour12: false }),
-    selected: false,
-  });
-  if (rotateLog.length > 8) rotateLog.pop();
+  appendRotateEntry(uid, atqa.raw, sak);
   renderRotation();
   if (slotsPayload) {
     const row = slotsPayload.slots.find((slot) => slot.slot === plan.slot);
@@ -515,13 +514,89 @@ function waitOrStop(ms, generation) {
   });
 }
 
+function appendRotateEntry(uid, atqaHex, sakHex) {
+  const when = new Date();
+  rotateSeq += 1;
+  rotateLog.unshift({
+    id: rotateSeq,
+    uid: toHex(uid),
+    length: uid.length,
+    atqa: atqaHex,
+    sak: sakHex,
+    timestamp: when.toISOString(),
+    stamp: when.toLocaleTimeString("it-IT", { hour12: false }),
+    selected: false,
+  });
+  if (rotateLog.length > ROTATE_LOG_MAX) rotateLog.pop();
+}
+
+function seedPattern() {
+  const raw = $("seed-uids").value;
+  if (!String(raw).trim()) return null;
+  return inferUidPattern(parseSeedUids(raw));
+}
+
+function refreshSeedHint() {
+  const hint = $("seed-hint");
+  const raw = $("seed-uids").value;
+  if (!String(raw).trim()) {
+    hint.textContent = "Opzionali. I byte iniziali uguali restano fissi; il resto è casuale. Se li compili, anche Play li segue.";
+    hint.classList.remove("bad");
+    return;
+  }
+  try {
+    const pattern = inferUidPattern(parseSeedUids(raw));
+    hint.textContent = `${patternSummary(pattern)} Play userà questo schema.`;
+    hint.classList.remove("bad");
+  } catch (error) {
+    hint.textContent = error.message;
+    hint.classList.add("bad");
+  }
+}
+
+function atqaSakForLog() {
+  const row = slotsPayload?.slots.find((slot) => slot.slot === slotsPayload.active);
+  let atqa = row?.atqa;
+  let sak = row?.sak;
+  if (!atqa || !sak) {
+    atqa = parseAtqa($("atqa").value);
+    sak = parseSak($("sak").value);
+  }
+  return { atqa: formatAtqa(atqa).raw, sak: toHex(sak) };
+}
+
+function generateFromSeeds() {
+  try {
+    const seeds = parseSeedUids($("seed-uids").value);
+    const count = parseGenerateCount($("seed-count").value);
+    const pattern = inferUidPattern(seeds);
+    const uids = generateUids(pattern, count, undefined, seeds);
+    const tag = atqaSakForLog();
+    for (const uid of uids) appendRotateEntry(uid, tag.atqa, tag.sak);
+    $("rotate-len").value = String(pattern.length);
+    if (slotsPayload) syncRotationLength(slotsPayload);
+    renderRotation();
+    refreshSeedHint();
+    const prefix = pattern.prefix.length ? toHex(pattern.prefix) : "nessuno";
+    setBanner(
+      `Generati ${uids.length} UID da ${pattern.length} byte, prefisso ${prefix}. Sono nel registro, non scritti sul Chameleon.`,
+      "ok",
+    );
+  } catch (error) {
+    refreshSeedHint();
+    setBanner(error.message, "error");
+  }
+}
+
 function rotationPlan() {
   if (!slotsPayload) throw new ChameleonError("Aggiorna gli slot, poi avvia la rotazione.");
   const seconds = parseIntervalSeconds($("rotate-interval").value);
-  const byteLength = Number($("rotate-len").value);
+  const pattern = seedPattern();
+  const byteLength = pattern ? pattern.length : Number($("rotate-len").value);
   if (byteLength !== 4 && byteLength !== 7) {
     throw new ChameleonError("Scegli un UID da 4 o 7 byte.");
   }
+  if (pattern) $("rotate-len").value = String(pattern.length);
   const row = slotsPayload.slots.find((slot) => slot.slot === slotsPayload.active);
   let atqa = row?.atqa;
   let sak = row?.sak;
@@ -536,6 +611,7 @@ function rotationPlan() {
     atqa: Uint8Array.from(atqa),
     sak: Uint8Array.from(sak),
     blockAntiColl: row?.blockAntiColl === true,
+    pattern,
   };
 }
 
@@ -556,7 +632,10 @@ async function startRotation() {
   rotateWarnShown = false;
   renderConnection();
   renderRotation();
-  setBanner(`Rotazione avviata sullo slot ${plan.slot}.`, "");
+  const prefixNote = plan.pattern
+    ? ` Schema dagli esempi, prefisso ${plan.pattern.prefix.length ? toHex(plan.pattern.prefix) : "libero"}.`
+    : "";
+  setBanner(`Rotazione avviata sullo slot ${plan.slot}.${prefixNote}`, "");
   const fixed = plan;
   const signal = { get stopped() { return generation !== rotateGeneration; } };
   try {
@@ -571,6 +650,7 @@ async function startRotation() {
           sak: fixed.sak,
           blockAntiColl: fixed.blockAntiColl,
           intervalMs: seconds * 1000,
+          pattern: fixed.pattern,
         };
       },
       apply: async (next) => {
@@ -654,6 +734,8 @@ $("btn-rotate-none").addEventListener("click", () => {
 
 $("btn-rotate-csv").addEventListener("click", downloadRotationCsv);
 
+$("btn-seed-generate").addEventListener("click", generateFromSeeds);
+$("seed-uids").addEventListener("input", refreshSeedHint);
 $("rotate-interval").addEventListener("input", refreshIntervalHint);
 $("rotate-len").addEventListener("change", () => {
   if (slotsPayload) syncRotationLength({ ...slotsPayload, active: slotsPayload.active });
@@ -665,6 +747,7 @@ function boot() {
   if (block) setBanner(block, "error");
   fillPreset(PRESETS.demo);
   refreshIntervalHint();
+  refreshSeedHint();
   renderRotation();
   renderConnection();
   if (import.meta.env.PROD && import.meta.env.VITE_SW === "1" && "serviceWorker" in navigator) {

@@ -56,7 +56,7 @@
           <span id="rotate-pill" class="pill">ferma</span>
         </div>
         <p class="fine">
-          Play genera un UID casuale e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
+          Play genera un UID e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. Se hai scritto degli esempi, Play tiene il loro prefisso. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Genera aggiunge UID al registro, senza scriverli sul Chameleon. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
         </p>
         <div class="fields">
           <label>
@@ -72,6 +72,18 @@
             <input id="rotate-interval" type="number" inputmode="decimal" min="0" step="any" value="30" autocomplete="off" />
             <span id="rotate-interval-hint" class="hint">Maggiore di zero. Il valore si legge a ogni nuovo UID.</span>
           </label>
+          <label>
+            UID di esempio
+            <textarea id="seed-uids" rows="3" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Uno per riga, 4 o 7 byte. Es. 04A1B2C3D4E580"></textarea>
+            <span id="seed-hint" class="hint">Opzionali. I byte iniziali uguali restano fissi; il resto è casuale. Se li compili, anche Play li segue.</span>
+          </label>
+          <label>
+            Quanti
+            <input id="seed-count" type="number" inputmode="numeric" min="1" max="100" step="1" value="5" />
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-seed-generate" type="button" class="secondary wide">Genera</button>
         </div>
         <div class="actions">
           <button id="btn-rotate-play" type="button">Play</button>
