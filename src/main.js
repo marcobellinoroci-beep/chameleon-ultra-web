@@ -17,6 +17,7 @@ import {
   parseGenerateCount,
   parseIntervalSeconds,
   parseSeedUids,
+  patternMask,
   patternSummary,
   readStoredSeeds,
   writeStoredSeeds,
@@ -542,7 +543,7 @@ function refreshSeedHint() {
   const hint = $("seed-hint");
   const raw = $("seed-uids").value;
   if (!String(raw).trim()) {
-    hint.textContent = "Opzionali. Restano salvati su questo dispositivo. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.";
+    hint.textContent = "Opzionali. Restano salvati su questo dispositivo. Con più esempi resta fisso ogni byte uguale in tutti; con un solo esempio solo il primo. Anche Play segue lo schema.";
     hint.classList.remove("bad");
     $("btn-seed-clear").disabled = true;
     return;
@@ -597,9 +598,8 @@ function generateFromSeeds() {
     if (slotsPayload) syncRotationLength(slotsPayload);
     renderRotation();
     refreshSeedHint();
-    const maker = pattern.prefix.length ? toHex(pattern.prefix) : "sorteggiato";
     setBanner(
-      `Generati ${uids.length} UID da ${pattern.length} byte, primo byte ${maker}. Sono nel registro, non scritti sul Chameleon.`,
+      `Generati ${uids.length} UID da ${pattern.length} byte, schema ${patternMask(pattern)}. Sono nel registro, non scritti sul Chameleon.`,
       "ok",
     );
   } catch (error) {
@@ -652,9 +652,7 @@ async function startRotation() {
   rotateWarnShown = false;
   renderConnection();
   renderRotation();
-  const prefixNote = plan.pattern
-    ? ` Schema dagli esempi, primo byte ${plan.pattern.prefix.length ? toHex(plan.pattern.prefix) : "sorteggiato"}.`
-    : "";
+  const prefixNote = plan.pattern ? ` Schema dagli esempi: ${patternMask(plan.pattern)}.` : "";
   setBanner(`Rotazione avviata sullo slot ${plan.slot}.${prefixNote}`, "");
   const fixed = plan;
   const signal = { get stopped() { return generation !== rotateGeneration; } };
