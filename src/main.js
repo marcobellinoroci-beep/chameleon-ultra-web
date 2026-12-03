@@ -17,6 +17,7 @@ import {
   parseGenerateCount,
   parseIntervalSeconds,
   parseSeedUids,
+  nextRotationUid,
   patternMask,
   patternSummary,
   readStoredSeeds,
@@ -57,6 +58,8 @@ let rotating = false;
 let rotateWriting = false;
 let rotateGeneration = 0;
 let rotateWait = null;
+let rotateSkip = false;
+let lastAppliedUid = null;
 let rotateNotice = false;
 let rotateWarnShown = false;
 
@@ -125,6 +128,8 @@ function renderConnection() {
   const intervalBad = intervalProblem($("rotate-interval").value) !== "";
   $("btn-rotate-play").disabled = lock || intervalBad;
   $("btn-rotate-stop").disabled = !rotating;
+  $("btn-rotate-next").disabled = busy || !on || rotateWriting;
+  $("btn-rotate-next").textContent = rotating ? "Prossimo" : "Genera ora";
   $("rotate-len").disabled = rotating;
 }
 
@@ -444,11 +449,12 @@ function renderRotation() {
   updateRotateExport();
 }
 
-function rememberRotatedUid(uid, plan) {
+function rememberRotatedUid(uid, plan, mode) {
   const hex = toHex(uid);
   const atqa = formatAtqa(plan.atqa);
   const sak = toHex(plan.sak);
   $("rotate-uid").textContent = hex;
+  lastAppliedUid = uid;
   appendRotateEntry(uid, atqa.raw, sak);
   renderRotation();
   if (slotsPayload) {
@@ -457,6 +463,10 @@ function rememberRotatedUid(uid, plan) {
       row.uid = uid;
       renderSlots(slotsPayload);
     }
+  }
+  if (mode === "once") {
+    setBanner(`UID ${hex} applicato allo slot ${plan.slot}. La rotazione resta ferma.`, "ok");
+    return;
   }
   if (!rotating) {
     setBanner(`Rotazione ferma. Ultimo UID ${hex} lasciato sullo slot ${plan.slot}.`, "ok");
@@ -477,6 +487,7 @@ function haltRotation() {
   rotateGeneration += 1;
   rotating = false;
   rotateWriting = false;
+  rotateSkip = false;
   if (rotateWait) {
     clearTimeout(rotateWait.id);
     const finish = rotateWait.finish;
@@ -488,6 +499,10 @@ function haltRotation() {
 }
 
 function waitOrStop(ms, generation) {
+  if (generation === rotateGeneration && rotateSkip) {
+    rotateSkip = false;
+    return Promise.resolve();
+  }
   const maxSlice = 2_147_483_647;
   return new Promise((resolve) => {
     const step = (left) => {
@@ -608,9 +623,8 @@ function generateFromSeeds() {
   }
 }
 
-function rotationPlan() {
+function rotationContext() {
   if (!slotsPayload) throw new ChameleonError("Aggiorna gli slot, poi avvia la rotazione.");
-  const seconds = parseIntervalSeconds($("rotate-interval").value);
   const pattern = seedPattern();
   const byteLength = pattern ? pattern.length : Number($("rotate-len").value);
   if (byteLength !== 4 && byteLength !== 7) {
@@ -627,12 +641,65 @@ function rotationPlan() {
   return {
     slot: slotsPayload.active,
     byteLength,
-    intervalMs: seconds * 1000,
     atqa: Uint8Array.from(atqa),
     sak: Uint8Array.from(sak),
     blockAntiColl: row?.blockAntiColl === true,
     pattern,
   };
+}
+
+function rotationPlan() {
+  const seconds = parseIntervalSeconds($("rotate-interval").value);
+  return { ...rotationContext(), intervalMs: seconds * 1000 };
+}
+
+function skipRotationWait() {
+  if (rotateWait) {
+    clearTimeout(rotateWait.id);
+    const finish = rotateWait.finish;
+    rotateWait = null;
+    rotateSkip = false;
+    finish();
+    return;
+  }
+  rotateSkip = true;
+}
+
+async function applyOneNow() {
+  if (busy || rotating || rotateWriting) return;
+  let plan;
+  try {
+    plan = rotationContext();
+  } catch (error) {
+    setBanner(error.message, "error");
+    return;
+  }
+  rotateWriting = true;
+  renderConnection();
+  renderRotation();
+  try {
+    const uid = nextRotationUid(plan, undefined, lastAppliedUid);
+    const result = await link.applyEconfig({
+      slot: plan.slot,
+      uid,
+      atqa: plan.atqa,
+      sak: plan.sak,
+      nick: "",
+    });
+    if (identity) identity.reader = false;
+    if (result.blockAntiColl && uid.length === 4) {
+      pushLog("! Anticollisione dal blocco 0 attiva: un lettore può ignorare l’UID ruotato.");
+    }
+    rememberRotatedUid(uid, plan, "once");
+  } catch (error) {
+    const message = error instanceof ChameleonError ? error.message : error?.message || "Errore di scrittura";
+    setBanner(message, "error");
+    pushLog(`! ${message}`);
+  } finally {
+    rotateWriting = false;
+    renderConnection();
+    renderRotation();
+  }
 }
 
 async function startRotation() {
@@ -710,6 +777,15 @@ async function startRotation() {
 
 $("btn-rotate-play").addEventListener("click", () => {
   startRotation();
+});
+
+$("btn-rotate-next").addEventListener("click", () => {
+  if (busy || rotateWriting) return;
+  if (rotating) {
+    skipRotationWait();
+    return;
+  }
+  applyOneNow();
 });
 
 $("btn-rotate-stop").addEventListener("click", () => {

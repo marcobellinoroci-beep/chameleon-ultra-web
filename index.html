@@ -56,7 +56,7 @@
           <span id="rotate-pill" class="pill">ferma</span>
         </div>
         <p class="fine">
-          Play genera un UID e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. Se hai scritto più esempi, Play tiene fissi i byte uguali in tutti e sorteggia le altre posizioni. Con un solo esempio tiene fisso solo il primo byte. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Genera aggiunge UID al registro, senza scriverli sul Chameleon. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
+          Play genera un UID e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. Se hai scritto più esempi, Play tiene fissi i byte uguali in tutti e sorteggia le altre posizioni. Con un solo esempio tiene fisso solo il primo byte. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. <strong>Genera ora</strong> ne scrive uno subito; mentre Play è attivo il pulsante diventa <strong>Prossimo</strong>, salta l’attesa e fa ripartire l’intervallo. Genera aggiunge UID al registro, senza scriverli sul Chameleon. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
         </p>
         <div class="fields">
           <label>
@@ -89,6 +89,7 @@
         <div class="actions">
           <button id="btn-rotate-play" type="button">Play</button>
           <button id="btn-rotate-stop" type="button" class="secondary" disabled>Stop</button>
+          <button id="btn-rotate-next" type="button" class="secondary wide" disabled>Genera ora</button>
         </div>
         <p class="rotate-current" aria-live="polite">UID attuale <code id="rotate-uid">—</code></p>
         <div class="rotate-tools">
