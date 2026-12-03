@@ -10,7 +10,7 @@ import {
   ChameleonError,
 } from "./protocol.js";
 import { ChameleonLink, bluetoothBlockReason } from "./link.js";
-import { parseIntervalSeconds, runUidRotation } from "./rotate.js";
+import { entriesForCsv, parseIntervalSeconds, rotationCsv, runUidRotation } from "./rotate.js";
 
 const PRESETS = {
   demo: {
@@ -33,6 +33,7 @@ const $ = (id) => document.getElementById(id);
 const link = new ChameleonLink();
 const logLines = [];
 const rotateLog = [];
+let rotateSeq = 0;
 let busy = false;
 let identity = null;
 let activeSlot = null;
@@ -383,6 +384,15 @@ function syncRotationLength(payload) {
   }
 }
 
+function updateRotateExport() {
+  const empty = rotateLog.length === 0;
+  const selected = rotateLog.filter((entry) => entry.selected).length;
+  $("btn-rotate-all").disabled = empty;
+  $("btn-rotate-none").disabled = empty || selected === 0;
+  $("btn-rotate-csv").disabled = empty;
+  $("btn-rotate-csv").textContent = selected > 0 ? `Scarica CSV (${selected})` : "Scarica CSV";
+}
+
 function renderRotation() {
   const pill = $("rotate-pill");
   pill.textContent = rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
@@ -394,24 +404,49 @@ function renderRotation() {
     empty.className = "empty";
     empty.textContent = "Nessun UID generato.";
     list.append(empty);
+    updateRotateExport();
     return;
   }
   for (const entry of rotateLog) {
     const li = document.createElement("li");
+    const label = document.createElement("label");
+    label.className = "rotate-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = entry.selected;
+    box.setAttribute("aria-label", `Seleziona ${entry.uid}`);
+    box.addEventListener("change", () => {
+      entry.selected = box.checked;
+      updateRotateExport();
+    });
     const uid = document.createElement("strong");
     uid.textContent = entry.uid;
+    label.append(box, uid);
     const when = document.createElement("span");
     when.textContent = entry.stamp;
-    li.append(uid, when);
+    li.append(label, when);
     list.append(li);
   }
+  updateRotateExport();
 }
 
 function rememberRotatedUid(uid, plan) {
   const hex = toHex(uid);
+  const atqa = formatAtqa(plan.atqa);
+  const sak = toHex(plan.sak);
   $("rotate-uid").textContent = hex;
-  const stamp = new Date().toLocaleTimeString("it-IT", { hour12: false });
-  rotateLog.unshift({ uid: hex, stamp });
+  const when = new Date();
+  rotateSeq += 1;
+  rotateLog.unshift({
+    id: rotateSeq,
+    uid: hex,
+    length: uid.length,
+    atqa: atqa.raw,
+    sak,
+    timestamp: when.toISOString(),
+    stamp: when.toLocaleTimeString("it-IT", { hour12: false }),
+    selected: false,
+  });
   if (rotateLog.length > 8) rotateLog.pop();
   renderRotation();
   if (slotsPayload) {
@@ -421,7 +456,6 @@ function rememberRotatedUid(uid, plan) {
       renderSlots(slotsPayload);
     }
   }
-  const atqa = formatAtqa(plan.atqa);
   if (!rotating) {
     setBanner(`Rotazione ferma. Ultimo UID ${hex} lasciato sullo slot ${plan.slot}.`, "ok");
     return;
@@ -591,6 +625,34 @@ $("btn-rotate-stop").addEventListener("click", () => {
     "ok",
   );
 });
+
+function downloadRotationCsv() {
+  if (rotateLog.length === 0) return;
+  const rows = entriesForCsv(rotateLog);
+  const csv = rotationCsv(rows);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const linkEl = document.createElement("a");
+  linkEl.href = url;
+  linkEl.download = "uid-rotazione.csv";
+  linkEl.rel = "noopener";
+  document.body.append(linkEl);
+  linkEl.click();
+  linkEl.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+$("btn-rotate-all").addEventListener("click", () => {
+  for (const entry of rotateLog) entry.selected = true;
+  renderRotation();
+});
+
+$("btn-rotate-none").addEventListener("click", () => {
+  for (const entry of rotateLog) entry.selected = false;
+  renderRotation();
+});
+
+$("btn-rotate-csv").addEventListener("click", downloadRotationCsv);
 
 $("rotate-interval").addEventListener("input", refreshIntervalHint);
 $("rotate-len").addEventListener("change", () => {

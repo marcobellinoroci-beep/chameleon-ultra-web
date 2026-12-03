@@ -91,3 +91,32 @@ export async function runUidRotation({ signal, readPlan, apply, onApplied, sleep
   }
   return previous;
 }
+
+export const ROTATION_CSV_HEADER = "timestamp,uid,length(bytes),atqa,sak";
+
+/**
+ * Selected rows, or every row when nothing is selected.
+ * The log is newest-first; the CSV is oldest-first.
+ */
+export function entriesForCsv(entries) {
+  const selected = entries.filter((entry) => entry.selected);
+  const rows = selected.length > 0 ? selected : entries;
+  return rows.slice().reverse();
+}
+
+function csvField(value) {
+  const text = String(value ?? "");
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+/** Client-side CSV. No network. Caller chooses which rows (see entriesForCsv). */
+export function rotationCsv(entries) {
+  const lines = [ROTATION_CSV_HEADER];
+  for (const entry of entries) {
+    lines.push(
+      [entry.timestamp, entry.uid, entry.length, entry.atqa, entry.sak].map(csvField).join(","),
+    );
+  }
+  return `${lines.join("\r\n")}\r\n`;
+}

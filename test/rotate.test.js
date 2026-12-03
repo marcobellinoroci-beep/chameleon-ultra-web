@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseIntervalSeconds, randomUid, runUidRotation } from "../src/rotate.js";
+import { entriesForCsv, parseIntervalSeconds, randomUid, rotationCsv, runUidRotation } from "../src/rotate.js";
 import { toHex } from "../src/protocol.js";
 
 function fixed(bytes) {
@@ -114,6 +114,30 @@ test("Stop durante l’attesa non programma un altro UID", async () => {
   const last = await loop;
   assert.equal(toHex(last), "04AABBCCDDEEFF");
   assert.equal(applied.length, 1);
+});
+
+test("il CSV usa le righe selezionate, oppure tutte se non c’è selezione", () => {
+  // Il registro tiene il più recente in cima. Il CSV esce dal più vecchio.
+  const entries = [
+    { selected: true, timestamp: "2026-12-03T20:01:00.000Z", uid: "11223344", length: 4, atqa: "0400", sak: "08" },
+    { selected: true, timestamp: "2026-12-03T20:00:30.000Z", uid: "04AABBCCDDEEFF", length: 7, atqa: "4400", sak: "08" },
+    { selected: false, timestamp: "2026-12-03T20:00:00.000Z", uid: "3A7F1C92", length: 4, atqa: "0400", sak: "08" },
+  ];
+  const picked = entriesForCsv(entries);
+  assert.deepEqual(picked.map((row) => row.uid), ["04AABBCCDDEEFF", "11223344"]);
+  assert.equal(
+    rotationCsv(picked),
+    "timestamp,uid,length(bytes),atqa,sak\r\n" +
+      "2026-12-03T20:00:30.000Z,04AABBCCDDEEFF,7,4400,08\r\n" +
+      "2026-12-03T20:01:00.000Z,11223344,4,0400,08\r\n",
+  );
+  const all = entries.map((row) => ({ ...row, selected: false }));
+  assert.deepEqual(
+    entriesForCsv(all).map((row) => row.uid),
+    ["3A7F1C92", "04AABBCCDDEEFF", "11223344"],
+  );
+  assert.equal(rotationCsv([]), "timestamp,uid,length(bytes),atqa,sak\r\n");
+  assert.match(rotationCsv([{ timestamp: "t", uid: "AA", length: 4, atqa: "04,00", sak: "08" }]), /"04,00"/);
 });
 
 test("un errore di scrittura ferma il ciclo e conserva l’ultimo UID riuscito", async () => {
