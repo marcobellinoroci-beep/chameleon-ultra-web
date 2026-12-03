@@ -349,6 +349,22 @@ export function nextRotationUid(plan, randomBytes = cryptoRandom, previous = nul
   });
 }
 
+/** Seconds HF emulation stays off between UIDs. 0 disables the pause. */
+export function parsePauseSeconds(value) {
+  const text = String(value ?? "")
+    .trim()
+    .replace(",", ".");
+  if (!text) throw new Error("Indica la pausa RFID in secondi.");
+  const seconds = Number(text);
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    throw new Error("La pausa deve essere 0 oppure un numero di secondi maggiore di zero.");
+  }
+  if (seconds > MAX_INTERVAL_SECONDS) {
+    throw new Error("La pausa massima è 86400 secondi (24 ore).");
+  }
+  return seconds;
+}
+
 /** Seconds the current UID stays applied. Must be a finite number greater than 0. */
 export function parseIntervalSeconds(value) {
   const text = String(value ?? "")

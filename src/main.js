@@ -16,6 +16,7 @@ import {
   inferUidPattern,
   parseGenerateCount,
   parseNearProbability,
+  parsePauseSeconds,
   parseIntervalSeconds,
   parseSeedUids,
   nextRotationUid,
@@ -64,6 +65,7 @@ let rotateWait = null;
 let rotateSkip = false;
 let lastAppliedUid = null;
 let burstPaintAt = 0;
+let hfPaused = false;
 let burstCount = 0;
 let burstStarted = 0;
 let rotateNotice = false;
@@ -251,7 +253,7 @@ function renderSlots(payload) {
 }
 
 async function run(action) {
-  if (busy || rotating) return;
+  if (busy || rotating || bursting) return;
   setBusy(true);
   setBanner("In corso…", "");
   try {
@@ -422,8 +424,8 @@ function updateRotateExport() {
 
 function renderRotation() {
   const pill = $("rotate-pill");
-  pill.textContent = bursting ? "raffica" : rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
-  pill.classList.toggle("live", rotating || bursting);
+  pill.textContent = hfPaused ? "pausa" : bursting ? "raffica" : rotateWriting ? "scrittura" : rotating ? "attiva" : "ferma";
+  pill.classList.toggle("live", rotating || bursting || hfPaused);
   const list = $("rotate-log");
   list.replaceChildren();
   if (rotateLog.length === 0) {
@@ -693,7 +695,7 @@ function skipRotationWait() {
 }
 
 async function applyOneNow() {
-  if (busy || rotating || rotateWriting) return;
+  if (busy || rotating || bursting || rotateWriting) return;
   let plan;
   try {
     plan = rotationContext();
@@ -729,8 +731,37 @@ async function applyOneNow() {
   }
 }
 
+async function pauseHf(slot, generation) {
+  const seconds = parsePauseSeconds($("rfid-pause").value);
+  if (seconds <= 0 || generation !== rotateGeneration || !link.connected) return;
+  hfPaused = true;
+  renderRotation();
+  let disabled = false;
+  try {
+    await link.setHfEnabled(slot, false);
+    disabled = true;
+    if (generation !== rotateGeneration || !link.connected) return;
+    setBanner(`Emulazione HF spenta per ${seconds} s.`, "");
+    await waitOrStop(seconds * 1000, generation);
+  } finally {
+    if (disabled && link.connected) {
+      try {
+        await link.setHfEnabled(slot, true);
+      } catch (error) {
+        hfPaused = false;
+        renderRotation();
+        if (generation === rotateGeneration) throw error;
+        setBanner(`Pausa interrotta, ma riaccendere l’HF è fallito. ${error.message || error}`, "error");
+        return;
+      }
+    }
+    hfPaused = false;
+    if (generation === rotateGeneration) renderRotation();
+  }
+}
+
 async function startRotation() {
-  if (busy || rotating) return;
+  if (busy || rotating || bursting) return;
   refreshIntervalHint();
   if (intervalProblem($("rotate-interval").value)) return;
   const generation = rotateGeneration;
@@ -791,7 +822,11 @@ async function startRotation() {
       onApplied: (uid, next) => {
         rememberRotatedUid(uid, next);
       },
-      sleep: (ms) => waitOrStop(ms, generation),
+      sleep: async (ms) => {
+        await waitOrStop(ms, generation);
+        if (generation !== rotateGeneration) return;
+        await pauseHf(fixed.slot, generation);
+      },
     });
   } catch (error) {
     if (generation !== rotateGeneration) return;
@@ -864,7 +899,11 @@ async function startBurst() {
           setBanner(`Raffica: ${burstCount} UID, circa ${rate.toFixed(1)} al secondo.`, "");
         }
       },
-      yieldNow: () => new Promise((resolve) => setTimeout(resolve, 0)),
+      yieldNow: async () => {
+        await pauseHf(plan.slot, generation);
+        if (generation !== rotateGeneration) return;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
     });
   } catch (error) {
     rotateWriting = false;

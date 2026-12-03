@@ -514,6 +514,15 @@ export class ChameleonLink {
     await this.expectOk(builders.setAntiColl(uid, atqa, sak, ats));
   }
 
+  /**
+   * hw slot enable/disable --hf. Opcode 1006 SET_SLOT_ENABLE.
+   * Payload is firmware slot, TagSenseType.HF (2), enable 1 or 0.
+   * Disabling HF stops the slot answering a reader; the UID stays stored.
+   */
+  async setHfEnabled(slot, enabled) {
+    await this.expectOk(builders.setSlotEnable(slot, SENSE.HF, enabled));
+  }
+
   async readOpenAts() {
     try {
       const current = parseAntiColl((await this.expectOk(builders.getAntiColl())).data);

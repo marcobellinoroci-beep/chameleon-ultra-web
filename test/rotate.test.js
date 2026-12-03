@@ -8,6 +8,7 @@ import {
   nearDuplicateUid,
   parseGenerateCount,
   parseNearProbability,
+  parsePauseSeconds,
   parseIntervalSeconds,
   parseSeedUids,
   patternMask,
@@ -235,6 +236,9 @@ test("a volte l’UID è una quasi-copia di un esempio", () => {
   const pattern = inferUidPattern(seeds);
   assert.equal(patternMask(pattern), "04xxxxxx4023xx");
   assert.equal(parseNearProbability("25"), 0.25);
+  assert.equal(parsePauseSeconds("0"), 0);
+  assert.equal(parsePauseSeconds("1,5"), 1.5);
+  assert.throws(() => parsePauseSeconds("-1"), /pausa/);
   assert.equal(parseNearProbability("0"), 0);
   assert.throws(() => parseNearProbability("101"), /0 e 100/);
 

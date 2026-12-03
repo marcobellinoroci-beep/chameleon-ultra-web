@@ -165,5 +165,9 @@ test("i builder usano gli opcode della CLI", () => {
   assert.equal(builders.setSlotTagType(1, TAG_MIFARE_1024).cmd, 1004);
   assert.equal(builders.setSlotDataDefault(1, TAG_MIFARE_1024).cmd, 1005);
   assert.equal(builders.saveSlots().cmd, 1009);
+  const hfOff = builders.setSlotEnable(3, SENSE.HF, false);
+  assert.equal(hfOff.cmd, 1006);
+  assert.deepEqual([...hfOff.data], [2, 2, 0]);
+  assert.deepEqual([...builders.setSlotEnable(3, SENSE.HF, true).data], [2, 2, 1]);
   assert.equal(builders.getAntiColl().cmd, 4018);
 });

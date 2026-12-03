@@ -73,6 +73,11 @@
             <span id="rotate-interval-hint" class="hint">Maggiore di zero. Il valore si legge a ogni nuovo UID.</span>
           </label>
           <label>
+            Pausa RFID (secondi)
+            <input id="rfid-pause" type="number" inputmode="decimal" min="0" step="any" value="1" autocomplete="off" />
+            <span id="pause-hint" class="hint">Dopo ogni UID l’emulazione HF si spegne per questo tempo, poi si riaccende. 0 = nessuna pausa. Vale per Play e Raffica.</span>
+          </label>
+          <label>
             UID di esempio
             <textarea id="seed-uids" rows="3" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Uno per riga, 4 o 7 byte. Es. 04A1B2C3D4E580"></textarea>
             <span id="seed-hint" class="hint">Opzionali. Restano salvati su questo dispositivo. Con più esempi resta fisso ogni byte uguale in tutti; con un solo esempio solo il primo. Anche Play segue lo schema.</span>
