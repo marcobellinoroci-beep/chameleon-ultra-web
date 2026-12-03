@@ -120,11 +120,18 @@ export function parseGenerateCount(value) {
   return count;
 }
 
+function sameEverywhere(uids, index) {
+  const byte = uids[0][index];
+  return uids.every((uid) => uid[index] === byte) ? byte : null;
+}
+
 /**
- * Default inference: the first byte is the manufacturer and stays fixed.
- * Every following byte is random. Examples must share that first byte.
- * A 4-byte manufacturer of 08 or 88 is not kept (those values are not a
- * single-size UID). A 7-byte example that starts with 04 keeps 04.
+ * Each byte position that is identical in every example stays fixed.
+ * Positions that differ are random. One example, or several identical copies,
+ * would freeze the whole UID, so only the first byte is kept.
+ * A fixed 4-byte first byte of 08 or 88 is dropped. If every 7-byte example
+ * starts with 04, that byte stays because it is shared.
+ * `fixed[i]` is the locked byte, or null when that position is random.
  */
 export function inferUidPattern(uids) {
   if (!uids?.length) throw new Error("Inserisci almeno un UID di esempio.");
@@ -133,35 +140,52 @@ export function inferUidPattern(uids) {
   if (uids.some((uid) => uid.length !== length)) {
     throw new Error("Gli esempi devono avere tutti la stessa lunghezza, 4 oppure 7 byte.");
   }
-  const manufacturer = uids[0][0];
-  if (uids.some((uid) => uid[0] !== manufacturer)) {
-    throw new Error("Gli esempi devono avere lo stesso primo byte, quello del produttore.");
+  const identical = uids.every((uid) => bytesEqual(uid, uids[0]));
+  const fixed = Array.from({ length }, () => null);
+  if (identical) {
+    const first = uids[0][0];
+    if (!(length === 4 && (first === 0x08 || first === 0x88))) fixed[0] = first;
+  } else {
+    for (let i = 0; i < length; i += 1) fixed[i] = sameEverywhere(uids, i);
+    if (length === 4 && (fixed[0] === 0x08 || fixed[0] === 0x88)) fixed[0] = null;
   }
-  const invalid4 = length === 4 && (manufacturer === 0x08 || manufacturer === 0x88);
-  const prefix = invalid4 ? new Uint8Array(0) : Uint8Array.of(manufacturer);
-  return { length, prefix };
+  return { length, fixed };
+}
+
+/** `04xxxxxx4023xx`: locked bytes in hex, xx where the position varies. */
+export function patternMask(pattern) {
+  let mask = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    mask += pattern.fixed[i] == null ? "xx" : pattern.fixed[i].toString(16).padStart(2, "0");
+  }
+  return mask.replace(/[a-f]/g, (ch) => ch.toUpperCase());
 }
 
 export function patternSummary(pattern) {
-  const free = pattern.length - pattern.prefix.length;
-  if (!pattern.prefix.length) {
-    return `UID da ${pattern.length} byte. Il primo byte 08 o 88 non si tiene: viene sorteggiato un primo byte ammesso, gli altri sono casuali.`;
-  }
-  return `UID da ${pattern.length} byte. Primo byte fisso ${hex(pattern.prefix)} (produttore). ${free} byte casuali.`;
+  const free = pattern.fixed.filter((byte) => byte == null).length;
+  return `UID da ${pattern.length} byte. Schema ${patternMask(pattern)}. ${free} byte casuali.`;
 }
 
 function fillFromPattern(pattern, randomBytes) {
   const uid = new Uint8Array(pattern.length);
-  uid.set(pattern.prefix, 0);
-  const free = pattern.length - pattern.prefix.length;
-  if (free > 0) uid.set(randomBytes(free), pattern.prefix.length);
+  const freeAt = [];
+  for (let i = 0; i < pattern.length; i += 1) {
+    if (pattern.fixed[i] == null) freeAt.push(i);
+    else uid[i] = pattern.fixed[i];
+  }
+  if (freeAt.length > 0) {
+    const drawn = randomBytes(freeAt.length);
+    freeAt.forEach((index, i) => {
+      uid[index] = drawn[i];
+    });
+  }
   return uid;
 }
 
-/** One UID that keeps the prefix. 4-byte results never start with 08 or 88. */
+/** One UID that keeps every locked position. 4-byte results never start with 08 or 88. */
 export function uidFromPattern(pattern, randomBytes = cryptoRandom, avoid = []) {
-  const free = pattern.length - pattern.prefix.length;
-  if (free <= 0) throw new Error("Il prefisso copre tutto l’UID: non resta nulla da variare.");
+  const free = pattern.fixed.filter((byte) => byte == null).length;
+  if (free <= 0) throw new Error("Lo schema copre tutto l’UID: non resta nulla da variare.");
   const banned = new Set(avoid.map((uid) => hex(uid)));
   for (let attempt = 0; attempt < 32; attempt += 1) {
     const uid = fillFromPattern(pattern, randomBytes);

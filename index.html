@@ -56,7 +56,7 @@
           <span id="rotate-pill" class="pill">ferma</span>
         </div>
         <p class="fine">
-          Play genera un UID e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. Se hai scritto degli esempi, Play tiene fisso il loro primo byte (il produttore) e sorteggia gli altri. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Genera aggiunge UID al registro, senza scriverli sul Chameleon. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
+          Play genera un UID e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. Se hai scritto più esempi, Play tiene fissi i byte uguali in tutti e sorteggia le altre posizioni. Con un solo esempio tiene fisso solo il primo byte. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Genera aggiunge UID al registro, senza scriverli sul Chameleon. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
         </p>
         <div class="fields">
           <label>
@@ -75,7 +75,7 @@
           <label>
             UID di esempio
             <textarea id="seed-uids" rows="3" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Uno per riga, 4 o 7 byte. Es. 04A1B2C3D4E580"></textarea>
-            <span id="seed-hint" class="hint">Opzionali. Restano salvati su questo dispositivo. Resta fisso solo il primo byte, quello del produttore. Gli altri sono casuali. Se li compili, anche Play li segue.</span>
+            <span id="seed-hint" class="hint">Opzionali. Restano salvati su questo dispositivo. Con più esempi resta fisso ogni byte uguale in tutti; con un solo esempio solo il primo. Anche Play segue lo schema.</span>
           </label>
           <label>
             Quanti

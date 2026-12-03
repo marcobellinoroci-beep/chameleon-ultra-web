@@ -155,45 +155,50 @@ test("il CSV usa le righe selezionate, oppure tutte se non c’è selezione", ()
   assert.match(rotationCsv([{ timestamp: "t", uid: "AA", length: 4, atqa: "04,00", sak: "08" }]), /"04,00"/);
 });
 
-test("gli esempi fissano solo il primo byte, il produttore", () => {
-  const seeds = parseSeedUids("04A1B2C3D4E580\n04A1B2C3FFFFFF, 04A1:B2:C3:000000");
-  assert.equal(seeds.length, 3);
+test("ogni posizione uguale in tutti gli esempi resta fissa", () => {
+  const seeds = parseSeedUids(
+    [
+      "0499D83A402390",
+      "0433CA3A402391",
+      "04347C32402390",
+      "04051F52402395",
+      "04AA7C32402390",
+      "04BBCC3A402391",
+      "0471DF52402391",
+      "042EDA3A402391",
+    ].join("\n"),
+  );
   const pattern = inferUidPattern(seeds);
   assert.equal(pattern.length, 7);
-  assert.equal(toHex(pattern.prefix), "04");
-  assert.match(patternSummary(pattern), /Primo byte fisso 04/);
+  assert.deepEqual(pattern.fixed, [0x04, null, null, null, 0x40, 0x23, null]);
+  assert.equal(patternSummary(pattern).includes("04xxxxxx4023xx"), true);
   let salt = 0;
   const drawn = generateUids(
     pattern,
-    4,
+    3,
     (n) => {
       salt += 1;
-      return Uint8Array.from({ length: n }, (_, i) => (salt + i) & 0xff);
+      return Uint8Array.from({ length: n }, (_, i) => (salt * 17 + i) & 0xff);
     },
     seeds,
   );
-  assert.equal(drawn.length, 4);
-  const seen = new Set(seeds.map((uid) => toHex(uid)));
   for (const uid of drawn) {
-    assert.equal(uid.length, 7);
     assert.equal(uid[0], 0x04);
-    assert.notEqual(toHex(uid).slice(0, 8), "04A1B2C3");
-    assert.equal(seen.has(toHex(uid)), false);
-    seen.add(toHex(uid));
+    assert.equal(uid[4], 0x40);
+    assert.equal(uid[5], 0x23);
+    assert.equal(uid.length, 7);
   }
-  const four = inferUidPattern(parseSeedUids("3A111111 3A222222"));
-  assert.equal(toHex(four.prefix), "3A");
-  assert.equal(four.length, 4);
-  assert.throws(() => inferUidPattern(parseSeedUids("3A111111 4B222222")), /primo byte/);
+  const sharedTail = inferUidPattern(parseSeedUids("3A111111 4B111122"));
+  assert.deepEqual(sharedTail.fixed, [null, 0x11, 0x11, null]);
 });
 
 test("un solo esempio tiene il primo byte, 04 se gli esempi sono NXP", () => {
   const seven = inferUidPattern(parseSeedUids("04A1B2C3D4E580"));
-  assert.equal(toHex(seven.prefix), "04");
+  assert.deepEqual(seven.fixed, [0x04, null, null, null, null, null, null]);
   const four = inferUidPattern(parseSeedUids("3A7F1C92"));
-  assert.equal(toHex(four.prefix), "3A");
+  assert.deepEqual(four.fixed, [0x3a, null, null, null]);
   const reserved = inferUidPattern(parseSeedUids("08AABBCC"));
-  assert.equal(reserved.prefix.length, 0);
+  assert.deepEqual(reserved.fixed, [null, null, null, null]);
   let calls = 0;
   const samples = [
     [0x08, 0x01, 0x02, 0x03],
@@ -210,10 +215,10 @@ test("un solo esempio tiene il primo byte, 04 se gli esempi sono NXP", () => {
   assert.throws(() => parseGenerateCount("0"), /maggiore di zero/);
 });
 
-test("la rotazione con esempi tiene solo il primo byte", () => {
+test("la rotazione rispetta i byte fissi, anche se non sono iniziali", () => {
   const pattern = inferUidPattern(parseSeedUids("04A1B200000001 04A1B200000002"));
   const uid = nextRotationUid({ byteLength: 7, pattern }, (n) => new Uint8Array(n).fill(0xab));
-  assert.equal(toHex(uid), "04ABABABABABAB");
+  assert.equal(toHex(uid), "04A1B2000000AB");
   const classic = inferUidPattern(parseSeedUids("3A7F1C92"));
   const uid4 = nextRotationUid({ byteLength: 4, pattern: classic }, (n) => new Uint8Array(n).fill(0x11));
   assert.equal(toHex(uid4), "3A111111");
