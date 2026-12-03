@@ -56,6 +56,144 @@ export function randomUid(byteLength, randomBytes = cryptoRandom, previous = nul
   return uid;
 }
 
+function hex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function parseOneSeed(part) {
+  const clean = part.replace(/[:\-]/g, "");
+  if (!/^[0-9a-fA-F]+$/.test(clean) || clean.length % 2 !== 0) {
+    throw new Error(`UID non valido: ${part}`);
+  }
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  if (bytes.length !== 4 && bytes.length !== 7) {
+    throw new Error(`UID da 4 o 7 byte: ${part}`);
+  }
+  return bytes;
+}
+
+/** One or more UIDs, separated by spaces, commas or new lines. */
+export function parseSeedUids(text) {
+  const parts = String(text ?? "")
+    .split(/[\s,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new Error("Inserisci almeno un UID di esempio.");
+  const uids = parts.map(parseOneSeed);
+  const length = uids[0].length;
+  if (uids.some((uid) => uid.length !== length)) {
+    throw new Error("Gli esempi devono avere tutti la stessa lunghezza, 4 oppure 7 byte.");
+  }
+  return uids;
+}
+
+export function parseGenerateCount(value) {
+  const text = String(value ?? "").trim();
+  if (!/^[0-9]+$/.test(text)) throw new Error("Indica quanti UID generare: un intero maggiore di zero.");
+  const count = Number(text);
+  if (count < 1) throw new Error("Indica quanti UID generare: un intero maggiore di zero.");
+  if (count > 100) throw new Error("Puoi generarne al massimo 100 per volta.");
+  return count;
+}
+
+function longestCommonPrefix(uids) {
+  const size = uids[0].length;
+  let length = 0;
+  for (let i = 0; i < size; i += 1) {
+    const byte = uids[0][i];
+    if (!uids.every((uid) => uid[i] === byte)) break;
+    length += 1;
+  }
+  return uids[0].slice(0, length);
+}
+
+/**
+ * One example does not show which bytes vary, so only the first byte stays fixed
+ * (04 when the example is NXP). Identical copies are treated the same way.
+ * A 4-byte first byte of 08 or 88 is not kept.
+ */
+function singleExamplePrefix(uid) {
+  if (uid.length === 7) return Uint8Array.of(uid[0]);
+  if (uid[0] === 0x08 || uid[0] === 0x88) return new Uint8Array(0);
+  return Uint8Array.of(uid[0]);
+}
+
+/**
+ * Length is the example length. The fixed prefix is the longest common prefix.
+ * 7-byte examples that all start with 04 keep that NXP byte. A 4-byte prefix
+ * that would start with 08 or 88 is dropped.
+ */
+export function inferUidPattern(uids) {
+  if (!uids?.length) throw new Error("Inserisci almeno un UID di esempio.");
+  const length = uids[0].length;
+  if (length !== 4 && length !== 7) throw new Error("Gli esempi devono essere UID da 4 o 7 byte.");
+  if (uids.some((uid) => uid.length !== length)) {
+    throw new Error("Gli esempi devono avere tutti la stessa lunghezza, 4 oppure 7 byte.");
+  }
+  let prefix = longestCommonPrefix(uids);
+  if (prefix.length === length) prefix = singleExamplePrefix(uids[0]);
+  else if (length === 4 && prefix.length > 0 && (prefix[0] === 0x08 || prefix[0] === 0x88)) {
+    prefix = new Uint8Array(0);
+  }
+  if (length === 7 && uids.every((uid) => uid[0] === 0x04) && (prefix.length === 0 || prefix[0] !== 0x04)) {
+    const next = new Uint8Array(prefix.length + 1);
+    next[0] = 0x04;
+    next.set(prefix, 1);
+    prefix = next;
+  }
+  return { length, prefix };
+}
+
+export function patternSummary(pattern) {
+  const prefix = pattern.prefix.length ? hex(pattern.prefix) : "nessuno";
+  const free = pattern.length - pattern.prefix.length;
+  return `UID da ${pattern.length} byte. Prefisso fisso ${prefix}. ${free} byte casuali.`;
+}
+
+function fillFromPattern(pattern, randomBytes) {
+  const uid = new Uint8Array(pattern.length);
+  uid.set(pattern.prefix, 0);
+  const free = pattern.length - pattern.prefix.length;
+  if (free > 0) uid.set(randomBytes(free), pattern.prefix.length);
+  return uid;
+}
+
+/** One UID that keeps the prefix. 4-byte results never start with 08 or 88. */
+export function uidFromPattern(pattern, randomBytes = cryptoRandom, avoid = []) {
+  const free = pattern.length - pattern.prefix.length;
+  if (free <= 0) throw new Error("Il prefisso copre tutto l’UID: non resta nulla da variare.");
+  const banned = new Set(avoid.map((uid) => hex(uid)));
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const uid = fillFromPattern(pattern, randomBytes);
+    if (pattern.length === 4 && (uid[0] === 0x08 || uid[0] === 0x88)) continue;
+    if (banned.has(hex(uid))) continue;
+    return uid;
+  }
+  throw new Error("Non riesco a generare un UID diverso dagli esempi.");
+}
+
+export function generateUids(pattern, count, randomBytes = cryptoRandom, avoid = []) {
+  const total = parseGenerateCount(count);
+  const pool = avoid.slice();
+  const out = [];
+  for (let i = 0; i < total; i += 1) {
+    const uid = uidFromPattern(pattern, randomBytes, pool);
+    pool.push(uid);
+    out.push(uid);
+  }
+  return out;
+}
+
+/** Rotation UID: pattern from the seeds when Play found examples, otherwise the usual random UID. */
+export function nextRotationUid(plan, randomBytes = cryptoRandom, previous = null) {
+  if (plan.pattern) {
+    const avoid = previous ? [previous] : [];
+    return uidFromPattern(plan.pattern, randomBytes, avoid);
+  }
+  return randomUid(plan.byteLength, randomBytes, previous);
+}
+
 /** Seconds the current UID stays applied. Must be a finite number greater than 0. */
 export function parseIntervalSeconds(value) {
   const text = String(value ?? "")
@@ -82,7 +220,7 @@ export async function runUidRotation({ signal, readPlan, apply, onApplied, sleep
   let previous = previousUid;
   while (!signal.stopped) {
     const plan = readPlan();
-    const uid = randomUid(plan.byteLength, randomBytes, previous);
+    const uid = nextRotationUid(plan, randomBytes, previous);
     await apply({ ...plan, uid });
     previous = uid;
     if (onApplied) onApplied(uid, plan);

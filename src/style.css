@@ -142,7 +142,7 @@ h2 {
 
 .actions .wide { grid-column: 1 / -1; }
 
-button, select, input {
+button, select, input, textarea {
   font: inherit;
   color: inherit;
 }
@@ -172,7 +172,7 @@ button:disabled {
   cursor: not-allowed;
 }
 
-button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 2px solid var(--lime);
   outline-offset: 2px;
 }
@@ -260,12 +260,19 @@ label {
 
 .optional { font-weight: 500; color: var(--muted); }
 
-input, select {
+input, select, textarea {
   min-height: 48px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: #101612;
   padding: 10px 12px;
+}
+
+textarea {
+  min-height: 88px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
 }
 
 .hint, .fine { color: var(--muted); font-size: 13px; font-weight: 500; }
