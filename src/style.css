@@ -296,6 +296,37 @@ input, select {
 .rotate-log li strong { color: var(--text); font-weight: 650; }
 .rotate-log li.empty { font-family: inherit; }
 
+.rotate-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 500;
+}
+
+.rotate-check input {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--lime);
+}
+
+.rotate-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rotate-tools .wide { grid-column: 1 / -1; }
+
+@media (max-width: 560px) {
+  .rotate-tools { grid-template-columns: 1fr; }
+  .rotate-tools .wide { grid-column: auto; }
+}
+
 .pill.live { background: #2a3318; }
 
 .fine { margin: 12px 0 0; }
