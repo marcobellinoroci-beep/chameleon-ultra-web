@@ -81,6 +81,11 @@
             Quanti
             <input id="seed-count" type="number" inputmode="numeric" min="1" max="100" step="1" value="5" />
           </label>
+          <label>
+            Quasi-copia (%)
+            <input id="near-probability" type="number" inputmode="numeric" min="0" max="100" step="1" value="25" />
+            <span id="near-hint" class="hint">Default 25. A volte l’UID è quasi un esempio: cambiano solo 1 o 2 byte non fissi. 0 disattiva.</span>
+          </label>
         </div>
         <div class="actions">
           <button id="btn-seed-generate" type="button" class="secondary wide">Genera</button>

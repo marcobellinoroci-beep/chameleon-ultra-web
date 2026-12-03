@@ -196,12 +196,121 @@ export function uidFromPattern(pattern, randomBytes = cryptoRandom, avoid = []) 
   throw new Error("Non riesco a generare un UID diverso dagli esempi.");
 }
 
-export function generateUids(pattern, count, randomBytes = cryptoRandom, avoid = []) {
+/** Percent 0–100. Default use in the page is 25, inside the 20–30 range. */
+export function parseNearProbability(value) {
+  const text = String(value ?? "")
+    .trim()
+    .replace("%", "")
+    .replace(",", ".");
+  if (!text) throw new Error("Indica la probabilità di quasi-copia, da 0 a 100.");
+  const percent = Number(text);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    throw new Error("La quasi-copia è una percentuale fra 0 e 100.");
+  }
+  return percent / 100;
+}
+
+function mutableIndexes(pattern) {
+  const indexes = [];
+  for (let i = 0; i < pattern.length; i += 1) {
+    if (pattern.fixed[i] == null) indexes.push(i);
+  }
+  return indexes;
+}
+
+function pickDifferentByte(original, index, length, randomBytes) {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const next = randomBytes(1)[0];
+    if (next === original) continue;
+    if (length === 4 && index === 0 && (next === 0x08 || next === 0x88)) continue;
+    return next;
+  }
+  let next = (original ^ 0xff) & 0xff;
+  if (next === original) next = (original + 1) & 0xff;
+  if (length === 4 && index === 0 && (next === 0x08 || next === 0x88)) next = 0x11;
+  return next;
+}
+
+/**
+ * Copy one example and change 1 or 2 bytes that the pattern does not lock.
+ * Never returns an example unchanged, and never uses 08/88 as a 4-byte first byte.
+ */
+export function nearDuplicateUid(pattern, seeds, randomBytes = cryptoRandom, avoid = []) {
+  const mutable = mutableIndexes(pattern);
+  if (!seeds?.length || mutable.length === 0) {
+    throw new Error("Nessuna posizione libera per una quasi-copia.");
+  }
+  const banned = new Set(avoid.map((uid) => hex(uid)));
+  for (const seed of seeds) banned.add(hex(seed));
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const base = seeds[randomBytes(1)[0] % seeds.length];
+    const changes = Math.min(mutable.length, 1 + (randomBytes(1)[0] % 2));
+    const pool = mutable.slice();
+    const chosen = [];
+    for (let i = 0; i < changes; i += 1) {
+      const at = randomBytes(1)[0] % pool.length;
+      chosen.push(pool.splice(at, 1)[0]);
+    }
+    const uid = new Uint8Array(base);
+    for (const index of chosen) {
+      uid[index] = pickDifferentByte(base[index], index, pattern.length, randomBytes);
+    }
+    if (pattern.length === 4 && (uid[0] === 0x08 || uid[0] === 0x88)) continue;
+    if (bytesEqual(uid, base) || banned.has(hex(uid))) continue;
+    return uid;
+  }
+  throw new Error("Non riesco a generare una quasi-copia diversa dagli esempi.");
+}
+
+function defaultRoll(randomBytes) {
+  return randomBytes(1)[0] / 256;
+}
+
+/**
+ * With probability `nearProbability`, edit 1–2 unlocked bytes of a random example.
+ * Otherwise use the per-position schema. Both paths skip exact copies of the examples.
+ */
+export function chooseGeneratedUid({
+  pattern,
+  seeds = [],
+  nearProbability = 0,
+  randomBytes = cryptoRandom,
+  roll,
+  avoid = [],
+  byteLength,
+  previous = null,
+}) {
+  const pool = avoid.slice();
+  if (previous) pool.push(previous);
+  for (const seed of seeds) pool.push(seed);
+  const chance = Number(nearProbability) || 0;
+  if (pattern && seeds.length > 0 && chance > 0) {
+    const unit = roll ? roll() : defaultRoll(randomBytes);
+    if (unit < chance) {
+      try {
+        return nearDuplicateUid(pattern, seeds, randomBytes, pool);
+      } catch {
+        /* schema fill below */
+      }
+    }
+  }
+  if (pattern) return uidFromPattern(pattern, randomBytes, pool);
+  return randomUid(byteLength, randomBytes, previous);
+}
+
+export function generateUids(pattern, count, randomBytes = cryptoRandom, avoid = [], options = {}) {
   const total = parseGenerateCount(count);
   const pool = avoid.slice();
   const out = [];
   for (let i = 0; i < total; i += 1) {
-    const uid = uidFromPattern(pattern, randomBytes, pool);
+    const uid = chooseGeneratedUid({
+      pattern,
+      seeds: options.seeds || [],
+      nearProbability: options.nearProbability || 0,
+      randomBytes,
+      roll: options.roll,
+      avoid: pool,
+    });
     pool.push(uid);
     out.push(uid);
   }
@@ -210,11 +319,16 @@ export function generateUids(pattern, count, randomBytes = cryptoRandom, avoid =
 
 /** Rotation UID: pattern from the seeds when Play found examples, otherwise the usual random UID. */
 export function nextRotationUid(plan, randomBytes = cryptoRandom, previous = null) {
-  if (plan.pattern) {
-    const avoid = previous ? [previous] : [];
-    return uidFromPattern(plan.pattern, randomBytes, avoid);
-  }
-  return randomUid(plan.byteLength, randomBytes, previous);
+  return chooseGeneratedUid({
+    pattern: plan.pattern,
+    seeds: plan.seeds || [],
+    nearProbability: plan.nearProbability || 0,
+    randomBytes,
+    roll: plan.roll,
+    avoid: plan.seeds || [],
+    byteLength: plan.byteLength,
+    previous,
+  });
 }
 
 /** Seconds the current UID stays applied. Must be a finite number greater than 0. */
