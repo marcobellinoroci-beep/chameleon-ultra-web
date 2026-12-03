@@ -57,7 +57,17 @@ function offlineServiceWorker() {
       if (!unique.every((url) => url.startsWith(scope))) {
         throw new Error(`Precache fuori da ${scope}`);
       }
-      const hash = crypto.createHash("sha256").update(unique.join("\n")).digest("hex").slice(0, 12);
+      // Hash file bytes, not only names. The built names stay stable
+      // (assets/index.js), and a name-only cache id would leave the old
+      // service worker in place after a Pages update.
+      const contentId = assets
+        .map((rel) => {
+          if (rel === "./") return "./";
+          const body = fs.readFileSync(path.join(dist, rel.replace(/^\.\//, "")));
+          return `${rel}:${crypto.createHash("sha256").update(body).digest("hex")}`;
+        })
+        .join("\n");
+      const hash = crypto.createHash("sha256").update(contentId).digest("hex").slice(0, 12);
       const indexUrl = toScopeUrl("./index.html", scope);
       const source = `/* Generated at build time. Precaches this app only. No CDN. */
 const CACHE = "cu-hf-${hash}";

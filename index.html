@@ -50,6 +50,39 @@
         </div>
       </section>
 
+      <section class="card" id="rotate">
+        <div class="section-head">
+          <h2>Rotazione UID</h2>
+          <span id="rotate-pill" class="pill">ferma</span>
+        </div>
+        <p class="fine">
+          Play genera un UID casuale e lo scrive con econfig sullo <strong>slot attivo</strong>. ATQA e SAK restano quelli dello slot: cambia solo l’UID. L’UID resta per l’intervallo indicato, poi ne arriva un altro, finché non premi Stop. Stop si ferma subito e lascia l’ultimo UID. Non scrive la flash.
+        </p>
+        <div class="fields">
+          <label>
+            Lunghezza
+            <select id="rotate-len">
+              <option value="4">4 byte</option>
+              <option value="7">7 byte</option>
+            </select>
+            <span id="rotate-len-hint" class="hint">All’avvio segue la lunghezza dell’UID dello slot attivo. 4 byte: il primo non è 08 né 88. 7 byte: il primo è 04.</span>
+          </label>
+          <label>
+            Intervallo (secondi)
+            <input id="rotate-interval" type="number" inputmode="decimal" min="0" step="any" value="30" autocomplete="off" />
+            <span id="rotate-interval-hint" class="hint">Maggiore di zero. Il valore si legge a ogni nuovo UID.</span>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-rotate-play" type="button">Play</button>
+          <button id="btn-rotate-stop" type="button" class="secondary" disabled>Stop</button>
+        </div>
+        <p class="rotate-current" aria-live="polite">UID attuale <code id="rotate-uid">—</code></p>
+        <ol id="rotate-log" class="rotate-log">
+          <li class="empty">Nessun UID generato.</li>
+        </ol>
+      </section>
+
       <section class="card">
         <h2>Configura lo slot</h2>
         <div class="presets">
@@ -137,6 +170,7 @@
           <li>Premi <strong>Connetti</strong> e scegli <strong>ChameleonUltra</strong>.</li>
           <li>Di fabbrica il pairing BLE è spento. Se lo hai acceso, il PIN di fabbrica è <code>123456</code> (<code>hw settings blekey</code>).</li>
           <li>Dopo il primo caricamento la pagina resta disponibile offline: HTML, CSS e JavaScript sono in cache, senza CDN.</li>
+          <li><strong>Rotazione UID</strong>: Play cambia solo l’UID dello slot attivo, a intervalli. Stop lascia l’ultimo. Su iPhone tieni Bluefy in primo piano, altrimenti iOS sospende il timer.</li>
         </ul>
         <details>
           <summary>Registro dell’ultima sessione</summary>

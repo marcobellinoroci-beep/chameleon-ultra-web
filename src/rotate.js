@@ -1,0 +1,93 @@
+/**
+ * Random MIFARE Classic UID rotation.
+ * Pure helpers: no DOM, no Bluetooth, no network. The page drives the loop
+ * with async timers so Stop and a disconnect can interrupt a wait.
+ */
+
+const MAX_INTERVAL_SECONDS = 24 * 60 * 60;
+
+function cryptoRandom(size) {
+  const bytes = new Uint8Array(size);
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    cryptoObj.getRandomValues(bytes);
+    return bytes;
+  }
+  for (let i = 0; i < size; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return bytes;
+}
+
+function bytesEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function drawUid(byteLength, randomBytes) {
+  if (byteLength === 7) {
+    const uid = new Uint8Array(7);
+    uid[0] = 0x04;
+    uid.set(randomBytes(6), 1);
+    return uid;
+  }
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const uid = Uint8Array.from(randomBytes(4));
+    if (uid[0] !== 0x08 && uid[0] !== 0x88) return uid;
+  }
+  const uid = Uint8Array.from(randomBytes(4));
+  if (uid[0] === 0x08 || uid[0] === 0x88) uid[0] = 0x04;
+  return uid;
+}
+
+/**
+ * 4-byte UID: any first byte except 0x08 and 0x88 (cascade / reserved).
+ * 7-byte UID: first byte 0x04, the NXP manufacturer prefix.
+ * `previous` is skipped when the source can produce another value.
+ */
+export function randomUid(byteLength, randomBytes = cryptoRandom, previous = null) {
+  const length = Number(byteLength);
+  if (length !== 4 && length !== 7) {
+    throw new Error("La rotazione usa UID da 4 o 7 byte");
+  }
+  let uid = drawUid(length, randomBytes);
+  for (let attempt = 0; attempt < 8 && bytesEqual(uid, previous); attempt += 1) {
+    uid = drawUid(length, randomBytes);
+  }
+  return uid;
+}
+
+/** Seconds the current UID stays applied. Must be a finite number greater than 0. */
+export function parseIntervalSeconds(value) {
+  const text = String(value ?? "")
+    .trim()
+    .replace(",", ".");
+  if (!text) throw new Error("Indica l’intervallo in secondi.");
+  const seconds = Number(text);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error("L’intervallo deve essere un numero di secondi maggiore di zero.");
+  }
+  if (seconds > MAX_INTERVAL_SECONDS) {
+    throw new Error("L’intervallo massimo è 86400 secondi (24 ore).");
+  }
+  return seconds;
+}
+
+/**
+ * Applies a new UID, waits, then repeats until `signal.stopped` is true.
+ * Stop during `sleep` or during `apply` finishes the current write, if one
+ * is already running, and does not start another. The returned UID is the
+ * last one successfully applied.
+ */
+export async function runUidRotation({ signal, readPlan, apply, onApplied, sleep, randomBytes, previousUid = null }) {
+  let previous = previousUid;
+  while (!signal.stopped) {
+    const plan = readPlan();
+    const uid = randomUid(plan.byteLength, randomBytes, previous);
+    await apply({ ...plan, uid });
+    previous = uid;
+    if (onApplied) onApplied(uid, plan);
+    if (signal.stopped) break;
+    await sleep(plan.intervalMs);
+  }
+  return previous;
+}

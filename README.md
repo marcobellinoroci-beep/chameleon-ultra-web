@@ -54,6 +54,19 @@ Valori di esempio già pronti nel modulo. Non sono un badge reale.
 - Applica econfig: UID da 4, 7 o 10 byte, ATQA, SAK, nome opzionale
 - Se lo slot non è già MIFARE Classic 1K, lo imposta, lo inizializza e abilita l’HF
 - Salva in flash
+- Rotazione UID: Play scrive UID casuali sullo slot attivo, Stop lascia l’ultimo
+
+## Rotazione UID
+
+Nel pannello **Rotazione UID**:
+
+1. Connetti il Chameleon e leggi gli slot. La lunghezza proposta (4 o 7 byte) è quella dell’UID dello slot attivo. Puoi cambiarla prima di Play.
+2. L’intervallo è in secondi, predefinito **30**. Deve essere maggiore di zero. Il numero viene riletto a ogni UID, quindi si può cambiare mentre la rotazione è in corso: vale dall’UID successivo.
+3. **Play** genera un UID, lo applica con econfig sullo slot attivo e lascia **ATQA e SAK** come sono. Poi attende l’intervallo e ripete.
+4. **Stop** interrompe l’attesa subito. Se una scrittura Bluetooth è già partita, quella finisce e non ne parte un’altra. L’ultimo UID resta sullo slot, solo in RAM finché non premi **Salva in flash**.
+5. Un UID da 4 byte non inizia con `08` né con `88`. Un UID da 7 byte inizia con `04` (prefisso NXP). Il pannello mostra l’UID attuale e gli ultimi generati.
+
+La rotazione non usa rete: il caso viene da `crypto.getRandomValues` e il timer è locale. Su iPhone tieni Bluefy in primo piano con lo schermo acceso, altrimenti iOS sospende la pagina e il timer si ferma. Se il Bluetooth cade, la rotazione si ferma e non tenta un’altra scrittura. Un errore di scrittura ferma il ciclo e lascia l’ultimo UID applicato con successo.
 
 ## Sviluppo in locale
 
