@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#121714" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="description" content="Controllo degli slot HF del Chameleon Ultra via Web Bluetooth. Funziona offline." />
+    <title>Chameleon Ultra — slot HF</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <div class="mark" aria-hidden="true"></div>
+        <div>
+          <p class="eyebrow">Emulazione 13,56 MHz</p>
+          <h1>Chameleon Ultra</h1>
+          <p class="lede">Slot HF, UID e salvataggio in flash. Tutto sul telefono, via Bluetooth.</p>
+        </div>
+      </header>
+
+      <section class="card" id="status-card" aria-live="polite">
+        <div class="status-row">
+          <span id="conn-dot" class="dot"></span>
+          <strong id="conn-label">Disconnesso</strong>
+        </div>
+        <p id="device-line" class="muted">Nessun dispositivo</p>
+        <p id="mode-line" class="muted"></p>
+        <p id="banner" class="banner" role="status"></p>
+        <div class="actions">
+          <button id="btn-connect" type="button">Connetti</button>
+          <button id="btn-disconnect" type="button">Disconnetti</button>
+          <button id="btn-connect-all" type="button" class="wide secondary">Connetti (tutti i dispositivi)</button>
+          <button id="btn-refresh" type="button" class="wide secondary">Aggiorna slot</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Slot 1–8</h2>
+          <span id="active-pill" class="pill">attivo —</span>
+        </div>
+        <div id="slots" class="slots">
+          <p class="empty">Nessuno slot letto. Connetti il Chameleon e premi Aggiorna slot.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Configura lo slot</h2>
+        <div class="presets">
+          <button id="btn-preset-demo" type="button" class="secondary">Compila slot 1 · demo</button>
+          <button id="btn-preset-esempio" type="button" class="secondary">Compila slot 2 · Esempio 7 byte</button>
+        </div>
+
+        <div class="fields">
+          <label>
+            Slot
+            <select id="slot">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label>
+            UID esadecimale
+            <input id="uid" inputmode="text" autocapitalize="characters" spellcheck="false" autocomplete="off" value="3A7F1C92" placeholder="3A7F1C92 oppure 04A1B2C3D4E580" />
+            <span id="uid-hint" class="hint">4 o 7 byte, rilevati dalla lunghezza.</span>
+          </label>
+          <label>
+            ATQA (ordine CLI)
+            <input id="atqa" inputmode="text" autocapitalize="characters" spellcheck="false" autocomplete="off" value="0400" placeholder="0400" maxlength="5" />
+            <span id="atqa-hint" class="hint">Due byte sul filo. 0400 è l’ATQA che un lettore riassume come 0x0004. 4400 è 0x0044.</span>
+          </label>
+          <label>
+            SAK
+            <input id="sak" inputmode="text" autocapitalize="characters" spellcheck="false" autocomplete="off" value="08" placeholder="08" maxlength="2" />
+          </label>
+          <label>
+            Nome slot HF <span class="optional">opzionale</span>
+            <input id="nick" maxlength="32" autocomplete="off" value="Demo" placeholder="es. Esempio" />
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="btn-change" type="button" class="secondary">Cambia slot</button>
+          <button id="btn-apply" type="button">Applica econfig</button>
+          <button id="btn-save" type="button" class="wide">Salva in flash</button>
+        </div>
+        <p class="fine">
+          Applica econfig scrive UID, ATQA e SAK sullo slot scelto. Se lo slot non è già MIFARE Classic 1K, lo imposta, lo inizializza e abilita l’HF. Poi ripristina lo slot che era attivo. Salva in flash rende la modifica permanente.
+        </p>
+      </section>
+
+      <section class="card help">
+        <h2>Ordine dei byte dell’ATQA</h2>
+        <p>
+          Il campo ATQA usa lo stesso ordine della CLI (<code>hf mf econfig --atqa</code>): primo byte trasmesso sul filo ISO14443, poi il secondo. È l’ordine memorizzato dal firmware.
+        </p>
+        <ul>
+          <li><strong>0400</strong> → byte <code>04 00</code> → un lettore che stampa l’ATQA a 16 bit mostra <strong>0x0004</strong> (MIFARE Classic, UID da 4 byte).</li>
+          <li><strong>4400</strong> → byte <code>44 00</code> → il lettore mostra <strong>0x0044</strong> (UID da 7 byte).</li>
+        </ul>
+        <p>Slot 1 di esempio: UID <code>3A7F1C92</code>, ATQA <code>0400</code>, SAK <code>08</code>. Slot 2, esempio a 7 byte: UID <code>04A1B2C3D4E580</code>, ATQA <code>4400</code>, SAK <code>08</code>.</p>
+      </section>
+
+      <section class="card help" id="iphone">
+        <h2>iPhone con Bluefy</h2>
+        <p>
+          Su iPhone, Safari e Chrome non parlano Bluetooth. L’app va aperta in <strong>Bluefy</strong> (Web BLE Browser). La pagina non usa <code>getDevices</code> né <code>watchAdvertisements</code>. Le scritture partono da blocchi di 20 byte e, se manca la scrittura senza risposta, passano a <code>writeValue</code>.
+        </p>
+        <ol>
+          <li>Installa Bluefy dall’App Store. Accendi il Bluetooth e consenti a Bluefy di usarlo.</li>
+          <li>In Bluefy apri <a href="https://marcobellinoroci-beep.github.io/chameleon-ultra-web/">marcobellinoroci-beep.github.io/chameleon-ultra-web</a>.</li>
+          <li>Tocca <strong>Connetti</strong> e scegli <strong>ChameleonUltra</strong>. Se il nome non compare, tocca <strong>Connetti (tutti i dispositivi)</strong>.</li>
+          <li>Se il telefono chiede il PIN di pairing, inserisci <code>123456</code>. Il pairing di fabbrica è spento: il PIN compare solo se lo hai attivato.</li>
+          <li>Lascia Bluefy in primo piano, con lo schermo acceso.</li>
+        </ol>
+        <p>Il primo caricamento usa la rete. Poi il service worker tiene i file dell’app, senza CDN. Aprire un file con <code>file://</code> mostra la pagina, ma Web Bluetooth resta spento.</p>
+      </section>
+
+      <section class="card help">
+        <h2>Bluetooth e uso offline</h2>
+        <p>La pagina parla direttamente con il Chameleon. Non c’è un server, un account o una richiesta di rete durante l’uso.</p>
+        <ul>
+          <li>Su Android o PC apri questa pagina in <strong>Chrome</strong>. Su iPhone usa Bluefy, come sopra.</li>
+          <li>Bluetooth acceso. Se Android chiede la posizione per la scansione BLE, attivala per il tempo della ricerca.</li>
+          <li>Premi <strong>Connetti</strong> e scegli <strong>ChameleonUltra</strong>.</li>
+          <li>Di fabbrica il pairing BLE è spento. Se lo hai acceso, il PIN di fabbrica è <code>123456</code> (<code>hw settings blekey</code>).</li>
+          <li>Dopo il primo caricamento la pagina resta disponibile offline: HTML, CSS e JavaScript sono in cache, senza CDN.</li>
+        </ul>
+        <details>
+          <summary>Registro dell’ultima sessione</summary>
+          <pre id="log" class="log">In attesa.</pre>
+        </details>
+      </section>
+
+      <footer>
+        <p>Protocollo della CLI ufficiale: frame <code>0x11</code>, comandi 1003–1009, 1018, 1019, 1023, 1038, 4001, 4018. Nordic UART <code>6e400001</code>.</p>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
