@@ -5,9 +5,12 @@ import {
   generateUids,
   inferUidPattern,
   nextRotationUid,
+  nearDuplicateUid,
   parseGenerateCount,
+  parseNearProbability,
   parseIntervalSeconds,
   parseSeedUids,
+  patternMask,
   readStoredSeeds,
   SEED_STORAGE_KEY,
   writeStoredSeeds,
@@ -222,6 +225,56 @@ test("la rotazione rispetta i byte fissi, anche se non sono iniziali", () => {
   const classic = inferUidPattern(parseSeedUids("3A7F1C92"));
   const uid4 = nextRotationUid({ byteLength: 4, pattern: classic }, (n) => new Uint8Array(n).fill(0x11));
   assert.equal(toHex(uid4), "3A111111");
+});
+
+test("a volte l’UID è una quasi-copia di un esempio", () => {
+  const seeds = parseSeedUids(
+    ["0499D83A402390", "0433CA3A402391", "04347C32402390", "042EDA3A402391"].join(" "),
+  );
+  const pattern = inferUidPattern(seeds);
+  assert.equal(patternMask(pattern), "04xxxxxx4023xx");
+  assert.equal(parseNearProbability("25"), 0.25);
+  assert.equal(parseNearProbability("0"), 0);
+  assert.throws(() => parseNearProbability("101"), /0 e 100/);
+
+  const script = [0, 0, 0, 0x11];
+  let cursor = 0;
+  const randomBytes = (n) => {
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i += 1) out[i] = script[cursor++] ?? 0;
+    return out;
+  };
+  const near = nearDuplicateUid(pattern, seeds, randomBytes);
+  assert.equal(toHex(near), "0411D83A402390");
+  assert.equal(near[0], 0x04);
+  assert.equal(near[4], 0x40);
+  assert.equal(near[5], 0x23);
+
+  const forced = generateUids(pattern, 1, (n) => new Uint8Array(n).fill(0x11), seeds, {
+    seeds,
+    nearProbability: 1,
+    roll: () => 0,
+  });
+  const source = seeds.map((uid) => toHex(uid));
+  assert.equal(source.includes(toHex(forced[0])), false);
+  let distance = 0;
+  const bytes = forced[0];
+  for (const seed of seeds) {
+    let diff = 0;
+    for (let i = 0; i < seed.length; i += 1) if (seed[i] !== bytes[i]) diff += 1;
+    if (diff > 0 && (distance === 0 || diff < distance)) distance = diff;
+  }
+  assert.equal(distance >= 1 && distance <= 2, true);
+  for (let i = 0; i < pattern.fixed.length; i += 1) {
+    if (pattern.fixed[i] != null) assert.equal(bytes[i], pattern.fixed[i]);
+  }
+
+  const plain = generateUids(pattern, 1, (n) => new Uint8Array(n).fill(0x11), seeds, {
+    seeds,
+    nearProbability: 1,
+    roll: () => 1,
+  });
+  assert.equal(toHex(plain[0]), "04111111402311");
 });
 
 test("gli esempi si salvano e si rileggono dallo storage locale", () => {

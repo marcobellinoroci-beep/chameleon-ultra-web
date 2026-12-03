@@ -15,6 +15,7 @@ import {
   generateUids,
   inferUidPattern,
   parseGenerateCount,
+  parseNearProbability,
   parseIntervalSeconds,
   parseSeedUids,
   nextRotationUid,
@@ -548,10 +549,14 @@ function appendRotateEntry(uid, atqaHex, sakHex) {
   if (rotateLog.length > ROTATE_LOG_MAX) rotateLog.pop();
 }
 
-function seedPattern() {
+function currentSeeds() {
   const raw = $("seed-uids").value;
   if (!String(raw).trim()) return null;
-  return inferUidPattern(parseSeedUids(raw));
+  return parseSeedUids(raw);
+}
+
+function readNearProbability() {
+  return parseNearProbability($("near-probability").value);
 }
 
 function refreshSeedHint() {
@@ -606,7 +611,10 @@ function generateFromSeeds() {
     const seeds = parseSeedUids($("seed-uids").value);
     const count = parseGenerateCount($("seed-count").value);
     const pattern = inferUidPattern(seeds);
-    const uids = generateUids(pattern, count, undefined, seeds);
+    const uids = generateUids(pattern, count, undefined, seeds, {
+      seeds,
+      nearProbability: readNearProbability(),
+    });
     const tag = atqaSakForLog();
     for (const uid of uids) appendRotateEntry(uid, tag.atqa, tag.sak);
     $("rotate-len").value = String(pattern.length);
@@ -625,7 +633,8 @@ function generateFromSeeds() {
 
 function rotationContext() {
   if (!slotsPayload) throw new ChameleonError("Aggiorna gli slot, poi avvia la rotazione.");
-  const pattern = seedPattern();
+  const seeds = currentSeeds();
+  const pattern = seeds ? inferUidPattern(seeds) : null;
   const byteLength = pattern ? pattern.length : Number($("rotate-len").value);
   if (byteLength !== 4 && byteLength !== 7) {
     throw new ChameleonError("Scegli un UID da 4 o 7 byte.");
@@ -645,6 +654,8 @@ function rotationContext() {
     sak: Uint8Array.from(sak),
     blockAntiColl: row?.blockAntiColl === true,
     pattern,
+    seeds,
+    nearProbability: readNearProbability(),
   };
 }
 
@@ -736,6 +747,8 @@ async function startRotation() {
           blockAntiColl: fixed.blockAntiColl,
           intervalMs: seconds * 1000,
           pattern: fixed.pattern,
+          seeds: fixed.seeds,
+          nearProbability: readNearProbability(),
         };
       },
       apply: async (next) => {
