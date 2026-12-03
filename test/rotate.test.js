@@ -152,13 +152,13 @@ test("il CSV usa le righe selezionate, oppure tutte se non c’è selezione", ()
   assert.match(rotationCsv([{ timestamp: "t", uid: "AA", length: 4, atqa: "04,00", sak: "08" }]), /"04,00"/);
 });
 
-test("gli esempi fissano lunghezza e prefisso comune", () => {
+test("gli esempi fissano solo il primo byte, il produttore", () => {
   const seeds = parseSeedUids("04A1B2C3D4E580\n04A1B2C3FFFFFF, 04A1:B2:C3:000000");
   assert.equal(seeds.length, 3);
   const pattern = inferUidPattern(seeds);
   assert.equal(pattern.length, 7);
-  assert.equal(toHex(pattern.prefix), "04A1B2C3");
-  assert.match(patternSummary(pattern), /04A1B2C3/);
+  assert.equal(toHex(pattern.prefix), "04");
+  assert.match(patternSummary(pattern), /Primo byte fisso 04/);
   let salt = 0;
   const drawn = generateUids(
     pattern,
@@ -173,10 +173,15 @@ test("gli esempi fissano lunghezza e prefisso comune", () => {
   const seen = new Set(seeds.map((uid) => toHex(uid)));
   for (const uid of drawn) {
     assert.equal(uid.length, 7);
-    assert.equal(toHex(uid).slice(0, 8), "04A1B2C3");
+    assert.equal(uid[0], 0x04);
+    assert.notEqual(toHex(uid).slice(0, 8), "04A1B2C3");
     assert.equal(seen.has(toHex(uid)), false);
     seen.add(toHex(uid));
   }
+  const four = inferUidPattern(parseSeedUids("3A111111 3A222222"));
+  assert.equal(toHex(four.prefix), "3A");
+  assert.equal(four.length, 4);
+  assert.throws(() => inferUidPattern(parseSeedUids("3A111111 4B222222")), /primo byte/);
 });
 
 test("un solo esempio tiene il primo byte, 04 se gli esempi sono NXP", () => {
@@ -202,11 +207,13 @@ test("un solo esempio tiene il primo byte, 04 se gli esempi sono NXP", () => {
   assert.throws(() => parseGenerateCount("0"), /maggiore di zero/);
 });
 
-test("la rotazione con esempi rispetta il prefisso", () => {
+test("la rotazione con esempi tiene solo il primo byte", () => {
   const pattern = inferUidPattern(parseSeedUids("04A1B200000001 04A1B200000002"));
   const uid = nextRotationUid({ byteLength: 7, pattern }, (n) => new Uint8Array(n).fill(0xab));
-  assert.equal(toHex(uid).startsWith("04A1B2"), true);
-  assert.equal(uid.length, 7);
+  assert.equal(toHex(uid), "04ABABABABABAB");
+  const classic = inferUidPattern(parseSeedUids("3A7F1C92"));
+  const uid4 = nextRotationUid({ byteLength: 4, pattern: classic }, (n) => new Uint8Array(n).fill(0x11));
+  assert.equal(toHex(uid4), "3A111111");
 });
 
 test("un errore di scrittura ferma il ciclo e conserva l’ultimo UID riuscito", async () => {

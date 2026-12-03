@@ -97,32 +97,11 @@ export function parseGenerateCount(value) {
   return count;
 }
 
-function longestCommonPrefix(uids) {
-  const size = uids[0].length;
-  let length = 0;
-  for (let i = 0; i < size; i += 1) {
-    const byte = uids[0][i];
-    if (!uids.every((uid) => uid[i] === byte)) break;
-    length += 1;
-  }
-  return uids[0].slice(0, length);
-}
-
 /**
- * One example does not show which bytes vary, so only the first byte stays fixed
- * (04 when the example is NXP). Identical copies are treated the same way.
- * A 4-byte first byte of 08 or 88 is not kept.
- */
-function singleExamplePrefix(uid) {
-  if (uid.length === 7) return Uint8Array.of(uid[0]);
-  if (uid[0] === 0x08 || uid[0] === 0x88) return new Uint8Array(0);
-  return Uint8Array.of(uid[0]);
-}
-
-/**
- * Length is the example length. The fixed prefix is the longest common prefix.
- * 7-byte examples that all start with 04 keep that NXP byte. A 4-byte prefix
- * that would start with 08 or 88 is dropped.
+ * Default inference: the first byte is the manufacturer and stays fixed.
+ * Every following byte is random. Examples must share that first byte.
+ * A 4-byte manufacturer of 08 or 88 is not kept (those values are not a
+ * single-size UID). A 7-byte example that starts with 04 keeps 04.
  */
 export function inferUidPattern(uids) {
   if (!uids?.length) throw new Error("Inserisci almeno un UID di esempio.");
@@ -131,24 +110,21 @@ export function inferUidPattern(uids) {
   if (uids.some((uid) => uid.length !== length)) {
     throw new Error("Gli esempi devono avere tutti la stessa lunghezza, 4 oppure 7 byte.");
   }
-  let prefix = longestCommonPrefix(uids);
-  if (prefix.length === length) prefix = singleExamplePrefix(uids[0]);
-  else if (length === 4 && prefix.length > 0 && (prefix[0] === 0x08 || prefix[0] === 0x88)) {
-    prefix = new Uint8Array(0);
+  const manufacturer = uids[0][0];
+  if (uids.some((uid) => uid[0] !== manufacturer)) {
+    throw new Error("Gli esempi devono avere lo stesso primo byte, quello del produttore.");
   }
-  if (length === 7 && uids.every((uid) => uid[0] === 0x04) && (prefix.length === 0 || prefix[0] !== 0x04)) {
-    const next = new Uint8Array(prefix.length + 1);
-    next[0] = 0x04;
-    next.set(prefix, 1);
-    prefix = next;
-  }
+  const invalid4 = length === 4 && (manufacturer === 0x08 || manufacturer === 0x88);
+  const prefix = invalid4 ? new Uint8Array(0) : Uint8Array.of(manufacturer);
   return { length, prefix };
 }
 
 export function patternSummary(pattern) {
-  const prefix = pattern.prefix.length ? hex(pattern.prefix) : "nessuno";
   const free = pattern.length - pattern.prefix.length;
-  return `UID da ${pattern.length} byte. Prefisso fisso ${prefix}. ${free} byte casuali.`;
+  if (!pattern.prefix.length) {
+    return `UID da ${pattern.length} byte. Il primo byte 08 o 88 non si tiene: viene sorteggiato un primo byte ammesso, gli altri sono casuali.`;
+  }
+  return `UID da ${pattern.length} byte. Primo byte fisso ${hex(pattern.prefix)} (produttore). ${free} byte casuali.`;
 }
 
 function fillFromPattern(pattern, randomBytes) {
