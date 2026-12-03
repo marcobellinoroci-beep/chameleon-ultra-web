@@ -8,6 +8,9 @@ import {
   parseGenerateCount,
   parseIntervalSeconds,
   parseSeedUids,
+  readStoredSeeds,
+  SEED_STORAGE_KEY,
+  writeStoredSeeds,
   patternSummary,
   randomUid,
   rotationCsv,
@@ -214,6 +217,35 @@ test("la rotazione con esempi tiene solo il primo byte", () => {
   const classic = inferUidPattern(parseSeedUids("3A7F1C92"));
   const uid4 = nextRotationUid({ byteLength: 4, pattern: classic }, (n) => new Uint8Array(n).fill(0x11));
   assert.equal(toHex(uid4), "3A111111");
+});
+
+test("gli esempi si salvano e si rileggono dallo storage locale", () => {
+  const memory = new Map();
+  const storage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, String(value)),
+    removeItem: (key) => memory.delete(key),
+  };
+  assert.equal(readStoredSeeds(storage), "");
+  assert.equal(writeStoredSeeds(storage, "04A1B2C3D4E580\n3A7F1C92"), true);
+  assert.equal(readStoredSeeds(storage), "04A1B2C3D4E580\n3A7F1C92");
+  assert.equal(memory.get(SEED_STORAGE_KEY), "04A1B2C3D4E580\n3A7F1C92");
+  assert.equal(writeStoredSeeds(storage, "   "), true);
+  assert.equal(readStoredSeeds(storage), "");
+  assert.equal(memory.has(SEED_STORAGE_KEY), false);
+  const broken = {
+    getItem() {
+      throw new Error("bloccato");
+    },
+    setItem() {
+      throw new Error("bloccato");
+    },
+    removeItem() {
+      throw new Error("bloccato");
+    },
+  };
+  assert.equal(readStoredSeeds(broken), "");
+  assert.equal(writeStoredSeeds(broken, "04A1B2C3D4E580"), false);
 });
 
 test("un errore di scrittura ferma il ciclo e conserva l’ultimo UID riuscito", async () => {

@@ -6,6 +6,29 @@
 
 const MAX_INTERVAL_SECONDS = 24 * 60 * 60;
 
+/** localStorage key for the example UIDs. Survives tab close and the installed PWA. */
+export const SEED_STORAGE_KEY = "cu-hf-seed-uids";
+
+export function readStoredSeeds(storage) {
+  try {
+    const value = storage.getItem(SEED_STORAGE_KEY);
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeStoredSeeds(storage, text) {
+  try {
+    const value = String(text ?? "");
+    if (!value.trim()) storage.removeItem(SEED_STORAGE_KEY);
+    else storage.setItem(SEED_STORAGE_KEY, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function cryptoRandom(size) {
   const bytes = new Uint8Array(size);
   const cryptoObj = globalThis.crypto;
