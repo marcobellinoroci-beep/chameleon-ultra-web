@@ -11,8 +11,8 @@ import {
 } from "./protocol.js";
 import { ChameleonLink, bluetoothBlockReason } from "./link.js";
 import {
-  block0WithUid,
-  blocksWithUid,
+  applyTemplateUid,
+  cloneCard,
   parseGuiCard,
   readStoredCard,
   writeStoredCard,
@@ -626,6 +626,9 @@ function clearSeeds() {
 }
 
 function atqaSakForLog() {
+  if (cardTemplate) {
+    return { atqa: formatAtqa(cardTemplate.atqa).raw, sak: toHex(cardTemplate.sak) };
+  }
   const row = slotsPayload?.slots.find((slot) => slot.slot === slotsPayload.active);
   let atqa = row?.atqa;
   let sak = row?.sak;
@@ -754,7 +757,7 @@ function renderCard() {
   }
   const atqa = formatAtqa(cardTemplate.atqa);
   pill.textContent = cardOnDevice ? "sullo slot" : "pronta";
-  summary.textContent = `${cardTemplate.name}: MIFARE Classic 1K, 64 blocchi. UID ${toHex(cardTemplate.uid)}, ATQA ${atqa.raw}, SAK ${toHex(cardTemplate.sak)}. I settori e le chiavi restano quelli del file; a ogni UID nuovo cambia solo il blocco 0.`;
+  summary.textContent = `${cardTemplate.name}: MIFARE Classic 1K, 64 blocchi. UID ${toHex(cardTemplate.uid)}, ATQA ${atqa.raw}, SAK ${toHex(cardTemplate.sak)}. Resta in memoria per Genera, Play e Raffica: a ogni UID si riscrive il dump e cambia solo il blocco 0.`;
 }
 
 async function writeUidToDevice(plan, uid) {
@@ -767,48 +770,43 @@ async function writeUidToDevice(plan, uid) {
       nick: "",
     });
   }
-  const block0 = block0WithUid(cardTemplate.blocks[0], uid);
-  if (!cardOnDevice) {
-    await link.ensureClassicSlot(plan.slot);
-    const blocks = blocksWithUid(cardTemplate.blocks, uid);
-    await link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
-      setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${blocks.length}…`, "");
-    });
-    cardOnDevice = true;
-    renderCard();
-  } else {
-    await link.writeMf1EmuBlocks([block0], 0);
-  }
-  await link.writeEconfigUid({ uid, atqa: plan.atqa, sak: plan.sak, ats: plan.ats });
-  return { blockAntiColl: false, notes: ["Aggiornato solo il blocco 0 della scheda modello."] };
+  await applyTemplateUid(cardTemplate, uid, {
+    prepareSlot: () => link.ensureClassicSlot(plan.slot),
+    writeBlocks: (blocks) =>
+      link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
+        if (bursting) return;
+        setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${blocks.length}…`, "");
+      }),
+    writeAntiColl: (anti) => link.writeEconfigUid(anti),
+  });
+  cardOnDevice = true;
+  renderCard();
+  return { blockAntiColl: false, notes: ["Scheda modello riscritta dal file: solo il blocco 0 è nuovo."] };
 }
 
 async function installCard(card) {
-  cardTemplate = card;
+  cardTemplate = cloneCard(card);
   cardOnDevice = false;
-  writeStoredCard(localStorage, card);
-  $("rotate-len").value = String(card.uid.length);
+  writeStoredCard(localStorage, cardTemplate);
+  $("rotate-len").value = String(cardTemplate.uid.length);
   renderCard();
   renderConnection();
   if (!link.connected || !slotsPayload) {
     setBanner(
-      `Scheda «${card.name}» salvata su questo dispositivo. Verrà scritta sullo slot attivo appena il Chameleon è connesso.`,
+      `Scheda «${cardTemplate.name}» salvata su questo dispositivo. Verrà scritta sullo slot attivo appena il Chameleon è connesso.`,
       "ok",
     );
     return;
   }
   setBusy(true);
   try {
-    await link.ensureClassicSlot(slotsPayload.active);
-    const blocks = blocksWithUid(card.blocks, card.uid);
-    await link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
-      setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${card.blocks.length}…`, "");
-    });
-    await link.writeEconfigUid({
-      uid: card.uid,
-      atqa: card.atqa,
-      sak: card.sak,
-      ats: card.ats,
+    await applyTemplateUid(cardTemplate, cardTemplate.uid, {
+      prepareSlot: () => link.ensureClassicSlot(slotsPayload.active),
+      writeBlocks: (blocks) =>
+        link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
+          setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${blocks.length}…`, "");
+        }),
+      writeAntiColl: (anti) => link.writeEconfigUid(anti),
     });
     cardOnDevice = true;
     renderCard();
@@ -850,6 +848,7 @@ async function pauseHf(slot, generation) {
     if (disabled && link.connected) {
       try {
         await link.setHfEnabled(slot, true);
+        if (link.connected) await link.setActiveSlot(slot);
       } catch (error) {
         hfPaused = false;
         renderRotation();
@@ -895,6 +894,7 @@ async function startRotation() {
           atqa: fixed.atqa,
           sak: fixed.sak,
           blockAntiColl: fixed.blockAntiColl,
+          ats: fixed.ats,
           intervalMs: seconds * 1000,
           pattern: fixed.pattern,
           seeds: fixed.seeds,

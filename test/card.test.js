@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyTemplateUid,
   block0WithUid,
   blocksWithUid,
+  cloneCard,
   emuWriteChunks,
   parseGuiCard,
   readStoredCard,
   writeStoredCard,
 } from "../src/card.js";
+import { runUidRotation } from "../src/rotate.js";
 import { builders } from "../src/protocol.js";
 import { toHex } from "../src/protocol.js";
 
@@ -89,4 +92,92 @@ test("il JSON della GUI si legge e si salva in locale", () => {
   assert.equal(loaded.blocks[3][0], 0);
   assert.equal(writeStoredCard(storage, null), true);
   assert.equal(readStoredCard(storage), null);
+});
+
+function sampleCard() {
+  return parseGuiCard({
+    name: "Nuovo",
+    uid: "04 90 DB 7A 5B 19 90",
+    sak: 8,
+    atqa: [68, 0],
+    ats: [],
+    tag: 1001,
+    data: Array.from({ length: 64 }, (_, block) =>
+      Array.from({ length: 16 }, (_, i) => (block * 16 + i) & 0xff),
+    ),
+  });
+}
+
+test("Play riscrive ogni ciclo dal modello, anche se lo slot viene ricaricato", async () => {
+  const original = sampleCard();
+  const template = cloneCard(original);
+  const snapshot = template.blocks.map((block) => [...block]);
+  const memory = new Map();
+  const storage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, String(value)),
+    removeItem: (key) => memory.delete(key),
+  };
+  writeStoredCard(storage, template);
+
+  let device = null;
+  let writes = 0;
+  let cycles = 0;
+  const seen = [];
+  await runUidRotation({
+    signal: { get stopped() { return cycles >= 4; } },
+    readPlan: () => ({
+      byteLength: template.uid.length,
+      atqa: template.atqa,
+      sak: template.sak,
+      ats: template.ats,
+      intervalMs: 1,
+      pattern: null,
+      seeds: null,
+      nearProbability: 0,
+    }),
+    apply: async (next) => {
+      cycles += 1;
+      const image = await applyTemplateUid(template, next.uid, {
+        prepareSlot: async () => {
+          device = null;
+        },
+        writeBlocks: async (blocks) => {
+          writes += 1;
+          device = blocks.map((block) => Uint8Array.from(block));
+          blocks[3][0] = 0;
+          blocks[0].fill(0);
+        },
+        writeAntiColl: async (anti) => {
+          assert.equal(anti.atqa[0], 68);
+          assert.equal(anti.sak[0], 8);
+          assert.equal(anti.ats.length, 0);
+          assert.equal(anti.uid.length, 7);
+        },
+      });
+      assert.equal(device.length, 64);
+      assert.equal(image.length, 64);
+      for (let block = 1; block < 64; block += 1) {
+        assert.deepEqual([...device[block]], snapshot[block], `blocco ${block} al ciclo ${cycles}`);
+      }
+      assert.deepEqual([...device[0].slice(0, 7)], [...next.uid]);
+      assert.deepEqual([...device[0].slice(7)], snapshot[0].slice(7));
+      seen.push([...next.uid]);
+    },
+    sleep: async () => {},
+    randomBytes: (size) => Uint8Array.from({ length: size }, (_, i) => (cycles * 17 + i * 3) & 0xff),
+  });
+
+  assert.equal(cycles, 4);
+  assert.equal(writes, 4);
+  assert.equal(seen.length, 4);
+  for (let block = 0; block < 64; block += 1) {
+    assert.deepEqual([...template.blocks[block]], snapshot[block]);
+  }
+  const stored = readStoredCard(storage);
+  assert.equal(stored.name, "Nuovo");
+  assert.equal(stored.blocks.length, 64);
+  for (let block = 0; block < 64; block += 1) {
+    assert.deepEqual([...stored.blocks[block]], snapshot[block]);
+  }
 });
