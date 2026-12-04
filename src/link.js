@@ -9,6 +9,7 @@
  * CLI parser. One command is in flight at a time, like send_cmd_sync.
  */
 
+import { emuWriteChunks } from "./card.js";
 import {
   CMD,
   NUS_RX,
@@ -521,6 +522,37 @@ export class ChameleonLink {
    */
   async setHfEnabled(slot, enabled) {
     await this.expectOk(builders.setSlotEnable(slot, SENSE.HF, enabled));
+  }
+
+  /**
+   * hf mf eload. Writes emulator memory of the slot that is already active.
+   * Chunks of 31 blocks, opcode 4000 MF1_WRITE_EMU_BLOCK_DATA.
+   */
+  async writeMf1EmuBlocks(blocks, startBlock = 0, onChunk) {
+    const chunks = emuWriteChunks(blocks);
+    for (const chunk of chunks) {
+      if (onChunk) onChunk(startBlock + chunk.start, chunk.blocks.length);
+      await this.expectOk(
+        builders.mf1WriteEmuBlocks(startBlock + chunk.start, chunk.blocks),
+        FLASH_TIMEOUT,
+      );
+    }
+  }
+
+  /** Make the active slot MIFARE Classic 1K and HF-enabled, without wiping a loaded dump afterwards. */
+  async ensureClassicSlot(slot) {
+    await this.ensureEmulator();
+    const info = parseSlotInfo((await this.expectOk(builders.getSlotInfo())).data);
+    const enabled = parseEnabled((await this.expectOk(builders.getEnabledSlots())).data);
+    const fw = slot - 1;
+    if (info[fw].hf !== TAG_MIFARE_1024) {
+      await this.expectOk(builders.setSlotTagType(slot, TAG_MIFARE_1024), FLASH_TIMEOUT);
+      await this.expectOk(builders.setSlotDataDefault(slot, TAG_MIFARE_1024), FLASH_TIMEOUT);
+    }
+    if (!enabled[fw].hf || info[fw].hf !== TAG_MIFARE_1024) {
+      await this.expectOk(builders.setSlotEnable(slot, SENSE.HF, true));
+    }
+    await this.setActiveSlot(slot);
   }
 
   async readOpenAts() {

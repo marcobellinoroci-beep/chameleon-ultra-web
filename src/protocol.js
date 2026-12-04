@@ -54,6 +54,7 @@ export const CMD = {
   GET_ENABLED_SLOTS: 1023,
   GET_DEVICE_MODEL: 1033,
   GET_ALL_SLOT_NICKS: 1038,
+  MF1_WRITE_EMU_BLOCK_DATA: 4000,
   HF14A_SET_ANTI_COLL_DATA: 4001,
   MF1_GET_EMULATOR_CONFIG: 4009,
   HF14A_GET_ANTI_COLL_DATA: 4018,
@@ -339,6 +340,16 @@ export const builders = {
    * hf14a_set_anti_coll_data:
    * uidlen | uid | atqa[2] | sak | atslen | ats
    */
+  /**
+   * hf mf eload → mf1_write_emu_block_data, opcode 4000.
+   * Payload: block_start | 16*N bytes. N is 1..31 (protocol max).
+   */
+  mf1WriteEmuBlocks: (start, blocks) => {
+    const payload = new Uint8Array(1 + blocks.length * 16);
+    payload[0] = start & 0xff;
+    blocks.forEach((block, index) => payload.set(block, 1 + index * 16));
+    return { cmd: CMD.MF1_WRITE_EMU_BLOCK_DATA, data: payload };
+  },
   setAntiColl: (uid, atqa, sak, ats = new Uint8Array(0)) => {
     const data = new Uint8Array(1 + uid.length + 2 + 1 + 1 + ats.length);
     let o = 0;
