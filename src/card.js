@@ -26,7 +26,8 @@ export function block0WithUid(templateBlock, uid) {
   if (templateBlock.length !== BLOCK_BYTES) {
     throw new Error("Il blocco 0 deve essere di 16 byte.");
   }
-  const block = new Uint8Array(templateBlock);
+  const block = new Uint8Array(BLOCK_BYTES);
+  for (let i = 0; i < BLOCK_BYTES; i += 1) block[i] = templateBlock[i];
   if (uid.length === 4) {
     block.set(uid, 0);
     block[4] = uid[0] ^ uid[1] ^ uid[2] ^ uid[3];
@@ -39,11 +40,46 @@ export function block0WithUid(templateBlock, uid) {
   throw new Error("Il modello accetta UID da 4 o 7 byte.");
 }
 
-/** Copy of the dump with only block 0 patched. Blocks 1–63 are the same bytes. */
+/** Copy of the dump with only block 0 patched. Blocks 1–63 are new arrays with the same bytes. */
 export function blocksWithUid(blocks, uid) {
-  const next = blocks.map((block) => new Uint8Array(block));
+  const next = blocks.map((block) => {
+    const copy = new Uint8Array(BLOCK_BYTES);
+    for (let i = 0; i < BLOCK_BYTES; i += 1) copy[i] = block[i];
+    return copy;
+  });
   next[0] = block0WithUid(blocks[0], uid);
   return next;
+}
+
+/** Independent copy. Later UID writes must read this, never replace it. */
+export function cloneCard(card) {
+  return {
+    name: card.name,
+    uid: Uint8Array.from(card.uid),
+    sak: Uint8Array.from(card.sak),
+    atqa: Uint8Array.from(card.atqa),
+    ats: Uint8Array.from(card.ats),
+    blocks: card.blocks.map((block) => Uint8Array.from(block)),
+  };
+}
+
+/**
+ * One UID on top of the stored template.
+ * The block image is built first. `prepareSlot` may reload the slot from
+ * flash and drop the previous RAM dump, so the full 64 blocks are written
+ * after that, every time. The template itself is left unchanged.
+ */
+export async function applyTemplateUid(template, uid, { prepareSlot, writeBlocks, writeAntiColl }) {
+  const blocks = blocksWithUid(template.blocks, uid);
+  if (prepareSlot) await prepareSlot();
+  await writeBlocks(blocks);
+  await writeAntiColl({
+    uid,
+    atqa: template.atqa,
+    sak: template.sak,
+    ats: template.ats,
+  });
+  return blocks;
 }
 
 export function emuWriteChunks(blocks, max = EMU_BLOCKS_PER_CMD) {
