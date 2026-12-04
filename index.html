@@ -50,6 +50,24 @@
         </div>
       </section>
 
+      <section class="card" id="card-box">
+        <div class="section-head">
+          <h2>Scheda modello</h2>
+          <span id="card-pill" class="pill">nessuna</span>
+        </div>
+        <p id="card-summary" class="fine">Nessuna scheda. La rotazione cambia UID, ATQA e SAK dello slot, senza i settori.</p>
+        <label>
+          JSON ChameleonUltraGUI
+          <textarea id="card-json" rows="4" spellcheck="false" autocomplete="off" placeholder="Incolla l’export: uid, sak, atqa e data (64 blocchi)."></textarea>
+        </label>
+        <div class="actions">
+          <button id="btn-card-file" type="button" class="secondary">Apri file</button>
+          <button id="btn-card-load" type="button">Carica scheda</button>
+          <button id="btn-card-clear" type="button" class="secondary wide" disabled>Rimuovi scheda</button>
+        </div>
+        <input id="card-file" type="file" accept="application/json,.json" hidden />
+      </section>
+
       <section class="card" id="rotate">
         <div class="section-head">
           <h2>Rotazione UID</h2>

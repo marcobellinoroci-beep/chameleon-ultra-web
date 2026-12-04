@@ -11,6 +11,13 @@ import {
 } from "./protocol.js";
 import { ChameleonLink, bluetoothBlockReason } from "./link.js";
 import {
+  block0WithUid,
+  blocksWithUid,
+  parseGuiCard,
+  readStoredCard,
+  writeStoredCard,
+} from "./card.js";
+import {
   entriesForCsv,
   generateUids,
   inferUidPattern,
@@ -66,6 +73,8 @@ let rotateSkip = false;
 let lastAppliedUid = null;
 let burstPaintAt = 0;
 let hfPaused = false;
+let cardTemplate = null;
+let cardOnDevice = false;
 let burstCount = 0;
 let burstStarted = 0;
 let rotateNotice = false;
@@ -76,6 +85,7 @@ link.onDisconnect = () => {
   const wasRotating = rotating || bursting || rotateWriting;
   haltRotation();
   identity = null;
+  cardOnDevice = false;
   setBanner(
     wasRotating
       ? "Connessione chiusa. Rotazione fermata: l’ultimo UID resta sullo slot."
@@ -140,7 +150,9 @@ function renderConnection() {
   $("btn-rotate-stop").disabled = !moving;
   $("btn-rotate-next").disabled = busy || !on || rotateWriting || bursting;
   $("btn-rotate-next").textContent = rotating ? "Prossimo" : "Genera ora";
-  $("rotate-len").disabled = moving;
+  $("rotate-len").disabled = moving || !!cardTemplate;
+  if ($("btn-card-load")) $("btn-card-load").disabled = moving || busy;
+  if ($("btn-card-clear")) $("btn-card-clear").disabled = !cardTemplate || moving || busy;
 }
 
 function fillPreset(preset) {
@@ -653,14 +665,19 @@ function rotationContext() {
   if (!slotsPayload) throw new ChameleonError("Aggiorna gli slot, poi avvia la rotazione.");
   const seeds = currentSeeds();
   const pattern = seeds ? inferUidPattern(seeds) : null;
-  const byteLength = pattern ? pattern.length : Number($("rotate-len").value);
+  let byteLength = pattern ? pattern.length : Number($("rotate-len").value);
+  if (cardTemplate) byteLength = cardTemplate.uid.length;
+  if (pattern && pattern.length !== byteLength) {
+    throw new ChameleonError("Gli esempi devono avere la stessa lunghezza dell’UID della scheda modello.");
+  }
   if (byteLength !== 4 && byteLength !== 7) {
     throw new ChameleonError("Scegli un UID da 4 o 7 byte.");
   }
-  if (pattern) $("rotate-len").value = String(pattern.length);
+  if (pattern || cardTemplate) $("rotate-len").value = String(byteLength);
   const row = slotsPayload.slots.find((slot) => slot.slot === slotsPayload.active);
-  let atqa = row?.atqa;
-  let sak = row?.sak;
+  let atqa = cardTemplate ? cardTemplate.atqa : row?.atqa;
+  let sak = cardTemplate ? cardTemplate.sak : row?.sak;
+  const ats = cardTemplate ? cardTemplate.ats : new Uint8Array(0);
   if (!atqa || !sak) {
     atqa = parseAtqa($("atqa").value);
     sak = parseSak($("sak").value);
@@ -670,6 +687,7 @@ function rotationContext() {
     byteLength,
     atqa: Uint8Array.from(atqa),
     sak: Uint8Array.from(sak),
+    ats: Uint8Array.from(ats),
     blockAntiColl: row?.blockAntiColl === true,
     pattern,
     seeds,
@@ -708,13 +726,7 @@ async function applyOneNow() {
   renderRotation();
   try {
     const uid = nextRotationUid(plan, undefined, lastAppliedUid);
-    const result = await link.applyEconfig({
-      slot: plan.slot,
-      uid,
-      atqa: plan.atqa,
-      sak: plan.sak,
-      nick: "",
-    });
+    const result = await writeUidToDevice(plan, uid);
     if (identity) identity.reader = false;
     if (result.blockAntiColl && uid.length === 4) {
       pushLog("! Anticollisione dal blocco 0 attiva: un lettore può ignorare l’UID ruotato.");
@@ -729,6 +741,97 @@ async function applyOneNow() {
     renderConnection();
     renderRotation();
   }
+}
+
+function renderCard() {
+  const pill = $("card-pill");
+  const summary = $("card-summary");
+  if (!pill || !summary) return;
+  if (!cardTemplate) {
+    pill.textContent = "nessuna";
+    summary.textContent = "Nessuna scheda. La rotazione cambia UID, ATQA e SAK dello slot, senza i settori.";
+    return;
+  }
+  const atqa = formatAtqa(cardTemplate.atqa);
+  pill.textContent = cardOnDevice ? "sullo slot" : "pronta";
+  summary.textContent = `${cardTemplate.name}: MIFARE Classic 1K, 64 blocchi. UID ${toHex(cardTemplate.uid)}, ATQA ${atqa.raw}, SAK ${toHex(cardTemplate.sak)}. I settori e le chiavi restano quelli del file; a ogni UID nuovo cambia solo il blocco 0.`;
+}
+
+async function writeUidToDevice(plan, uid) {
+  if (!cardTemplate) {
+    return link.applyEconfig({
+      slot: plan.slot,
+      uid,
+      atqa: plan.atqa,
+      sak: plan.sak,
+      nick: "",
+    });
+  }
+  const block0 = block0WithUid(cardTemplate.blocks[0], uid);
+  if (!cardOnDevice) {
+    await link.ensureClassicSlot(plan.slot);
+    const blocks = blocksWithUid(cardTemplate.blocks, uid);
+    await link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
+      setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${blocks.length}…`, "");
+    });
+    cardOnDevice = true;
+    renderCard();
+  } else {
+    await link.writeMf1EmuBlocks([block0], 0);
+  }
+  await link.writeEconfigUid({ uid, atqa: plan.atqa, sak: plan.sak, ats: plan.ats });
+  return { blockAntiColl: false, notes: ["Aggiornato solo il blocco 0 della scheda modello."] };
+}
+
+async function installCard(card) {
+  cardTemplate = card;
+  cardOnDevice = false;
+  writeStoredCard(localStorage, card);
+  $("rotate-len").value = String(card.uid.length);
+  renderCard();
+  renderConnection();
+  if (!link.connected || !slotsPayload) {
+    setBanner(
+      `Scheda «${card.name}» salvata su questo dispositivo. Verrà scritta sullo slot attivo appena il Chameleon è connesso.`,
+      "ok",
+    );
+    return;
+  }
+  setBusy(true);
+  try {
+    await link.ensureClassicSlot(slotsPayload.active);
+    const blocks = blocksWithUid(card.blocks, card.uid);
+    await link.writeMf1EmuBlocks(blocks, 0, (start, count) => {
+      setBanner(`Scrittura blocchi ${start + 1}–${start + count} di ${card.blocks.length}…`, "");
+    });
+    await link.writeEconfigUid({
+      uid: card.uid,
+      atqa: card.atqa,
+      sak: card.sak,
+      ats: card.ats,
+    });
+    cardOnDevice = true;
+    renderCard();
+    setBanner(
+      `Scheda «${card.name}» scritta sullo slot ${slotsPayload.active}. 64 blocchi, UID ${toHex(card.uid)}.`,
+      "ok",
+    );
+  } catch (error) {
+    cardOnDevice = false;
+    renderCard();
+    setBanner(error.message || "Scrittura della scheda non riuscita.", "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function clearCard() {
+  cardTemplate = null;
+  cardOnDevice = false;
+  writeStoredCard(localStorage, null);
+  renderCard();
+  renderConnection();
+  setBanner("Scheda modello rimossa. Lo slot sul Chameleon non è stato cancellato.", "ok");
 }
 
 async function pauseHf(slot, generation) {
@@ -802,13 +905,7 @@ async function startRotation() {
         rotateWriting = true;
         renderRotation();
         try {
-          const result = await link.applyEconfig({
-            slot: next.slot,
-            uid: next.uid,
-            atqa: next.atqa,
-            sak: next.sak,
-            nick: "",
-          });
+          const result = await writeUidToDevice(next, next.uid);
           if (identity) identity.reader = false;
           if (!rotateNotice && (result.blockAntiColl || next.blockAntiColl) && next.uid.length === 4) {
             rotateNotice = true;
@@ -872,7 +969,10 @@ async function startBurst() {
       nextUid: () => nextRotationUid({ ...plan, nearProbability: readNearProbability() }, undefined, lastAppliedUid),
       apply: async (uid) => {
         rotateWriting = true;
-        if (!prepared) {
+        if (cardTemplate) {
+          await writeUidToDevice(plan, uid);
+          prepared = true;
+        } else if (!prepared) {
           const result = await link.applyEconfig({
             slot: plan.slot,
             uid,
@@ -996,6 +1096,42 @@ $("btn-rotate-none").addEventListener("click", () => {
 
 $("btn-rotate-csv").addEventListener("click", downloadRotationCsv);
 
+$("btn-card-load").addEventListener("click", () => {
+  const text = $("card-json").value.trim();
+  if (!text) {
+    setBanner("Incolla il JSON della scheda oppure apri un file.", "error");
+    return;
+  }
+  try {
+    const card = parseGuiCard(text);
+    installCard(card);
+  } catch (error) {
+    setBanner(error.message, "error");
+  }
+});
+
+$("btn-card-file").addEventListener("click", () => $("card-file").click());
+$("card-file").addEventListener("change", () => {
+  const file = $("card-file").files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || "");
+    $("card-json").value = text;
+    try {
+      installCard(parseGuiCard(text));
+    } catch (error) {
+      setBanner(error.message, "error");
+    }
+  };
+  reader.readAsText(file);
+});
+
+$("btn-card-clear").addEventListener("click", () => {
+  if (rotating || bursting) return;
+  clearCard();
+});
+
 $("btn-seed-generate").addEventListener("click", generateFromSeeds);
 $("btn-seed-clear").addEventListener("click", clearSeeds);
 $("seed-uids").addEventListener("input", () => {
@@ -1012,6 +1148,8 @@ function boot() {
   const block = bluetoothBlockReason();
   if (block) setBanner(block, "error");
   fillPreset(PRESETS.demo);
+  cardTemplate = readStoredCard(localStorage);
+  renderCard();
   restoreSeeds();
   refreshIntervalHint();
   refreshSeedHint();
