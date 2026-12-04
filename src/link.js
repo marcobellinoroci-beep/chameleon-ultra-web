@@ -10,6 +10,7 @@
  */
 
 import { emuWriteChunks } from "./card.js";
+import { planRadioRestore, planRadioSilence } from "./pause.js";
 import {
   CMD,
   NUS_RX,
@@ -516,12 +517,43 @@ export class ChameleonLink {
   }
 
   /**
-   * hw slot enable/disable --hf. Opcode 1006 SET_SLOT_ENABLE.
-   * Payload is firmware slot, TagSenseType.HF (2), enable 1 or 0.
-   * Disabling HF stops the slot answering a reader; the UID stays stored.
+   * hw slot enable/disable. Opcode 1006 SET_SLOT_ENABLE.
+   * This only stores the flag. The NFC radio stays up until a slot change
+   * runs sense_end (see silenceForPause).
    */
   async setHfEnabled(slot, enabled) {
     await this.expectOk(builders.setSlotEnable(slot, SENSE.HF, enabled));
+  }
+
+  async readRadioEnables() {
+    const enabled = parseEnabled((await this.expectOk(builders.getEnabledSlots())).data);
+    const active = (await this.getActiveSlotFw()) + 1;
+    return {
+      active,
+      hfOn: enabled.map((row) => row.hf),
+      lfOn: enabled.map((row) => row.lf),
+    };
+  }
+
+  async runRadioCommands(commands) {
+    for (const cmd of commands) {
+      if (cmd.op === "activate") {
+        await this.setActiveSlot(cmd.slot);
+        continue;
+      }
+      const sense = cmd.sense === "hf" ? SENSE.HF : SENSE.LF;
+      await this.expectOk(builders.setSlotEnable(cmd.slot, sense, cmd.op === "enable"));
+    }
+  }
+
+  /** Disable every HF and LF slot, then force the NFC peripheral off. */
+  async silenceForPause(saved) {
+    await this.runRadioCommands(planRadioSilence(saved));
+  }
+
+  /** Restore the enable map and active slot from before the pause. */
+  async restoreRadio(saved) {
+    await this.runRadioCommands(planRadioRestore(saved));
   }
 
   /**
