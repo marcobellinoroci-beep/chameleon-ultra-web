@@ -832,28 +832,49 @@ function clearCard() {
   setBanner("Scheda modello rimossa. Lo slot sul Chameleon non è stato cancellato.", "ok");
 }
 
-async function pauseHf(slot, generation) {
+async function restoreEmulatedCard(plan) {
+  const uid = lastAppliedUid;
+  if (!uid) return;
+  if (cardTemplate) {
+    await applyTemplateUid(cardTemplate, uid, {
+      prepareSlot: () => link.ensureClassicSlot(plan.slot),
+      writeBlocks: (blocks) => link.writeMf1EmuBlocks(blocks, 0),
+      writeAntiColl: (anti) => link.writeEconfigUid(anti),
+    });
+    cardOnDevice = true;
+    renderCard();
+    return;
+  }
+  await link.writeEconfigUid({
+    uid,
+    atqa: plan.atqa,
+    sak: plan.sak,
+    ats: plan.ats || new Uint8Array(0),
+  });
+}
+
+async function pauseHf(plan, generation) {
   const seconds = parsePauseSeconds($("rfid-pause").value);
   if (seconds <= 0 || generation !== rotateGeneration || !link.connected) return;
   hfPaused = true;
   renderRotation();
-  let disabled = false;
+  let saved = null;
   try {
-    await link.setHfEnabled(slot, false);
-    disabled = true;
+    saved = await link.readRadioEnables();
+    await link.silenceForPause(saved);
     if (generation !== rotateGeneration || !link.connected) return;
-    setBanner(`Emulazione HF spenta per ${seconds} s.`, "");
+    setBanner(`Nessuna carta per ${seconds} s: il lettore non riceve risposta.`, "");
     await waitOrStop(seconds * 1000, generation);
   } finally {
-    if (disabled && link.connected) {
+    if (saved && link.connected) {
       try {
-        await link.setHfEnabled(slot, true);
-        if (link.connected) await link.setActiveSlot(slot);
+        await link.restoreRadio(saved);
+        if (link.connected) await restoreEmulatedCard(plan);
       } catch (error) {
         hfPaused = false;
         renderRotation();
         if (generation === rotateGeneration) throw error;
-        setBanner(`Pausa interrotta, ma riaccendere l’HF è fallito. ${error.message || error}`, "error");
+        setBanner(`Pausa interrotta, ma il ripristino della carta è fallito. ${error.message || error}`, "error");
         return;
       }
     }
@@ -922,7 +943,7 @@ async function startRotation() {
       sleep: async (ms) => {
         await waitOrStop(ms, generation);
         if (generation !== rotateGeneration) return;
-        await pauseHf(fixed.slot, generation);
+        await pauseHf(fixed, generation);
       },
     });
   } catch (error) {
@@ -1000,7 +1021,7 @@ async function startBurst() {
         }
       },
       yieldNow: async () => {
-        await pauseHf(plan.slot, generation);
+        await pauseHf(plan, generation);
         if (generation !== rotateGeneration) return;
         await new Promise((resolve) => setTimeout(resolve, 0));
       },
